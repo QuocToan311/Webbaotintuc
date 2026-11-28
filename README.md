@@ -56,6 +56,7 @@ Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ �
 * **Nghe AI Đọc** trong cửa sổ đọc bài: đọc to toàn bộ nội dung vừa crawl bằng giọng tiếng Việt qua Web Speech API.
 
 ### 6. Tiện Ích Độc Giả
+* **Chế Độ Đọc Tập Trung:** Mở rộng cửa sổ đọc bài, căn giữa nội dung trong khung hẹp dễ đọc, tăng cỡ tiêu đề và khoảng cách dòng; hỗ trợ cả Chế độ Tối và màn hình điện thoại.
 * **Tùy Chỉnh Cỡ Chữ (A+ / A-):** Tăng giảm cỡ chữ từ 13px đến 25px trong cửa sổ đọc bài, **cỡ chữ được nhớ** sau khi tải lại trang.
 * **Chế Độ Sáng / Tối (Dark & Light Theme):** Mặc định theo cài đặt sáng / tối của máy, chỉ lưu lại khi người dùng tự bấm đổi.
 * **Quản Lý Bài Viết Đọc Sau (Bookmarks):** Lưu bài viết vào `localStorage`, xem lại trong ngăn kéo "Đã lưu" bất cứ lúc nào.
