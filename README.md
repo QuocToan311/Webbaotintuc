@@ -60,6 +60,9 @@ Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ �
 * **Tùy Chỉnh Cỡ Chữ (A+ / A-):** Tăng giảm cỡ chữ từ 13px đến 25px trong cửa sổ đọc bài, **cỡ chữ được nhớ** sau khi tải lại trang.
 * **Chế Độ Sáng / Tối (Dark & Light Theme):** Mặc định theo cài đặt sáng / tối của máy, chỉ lưu lại khi người dùng tự bấm đổi.
 * **Quản Lý Bài Viết Đọc Sau (Bookmarks):** Lưu bài viết vào `localStorage`, xem lại trong ngăn kéo "Đã lưu" bất cứ lúc nào.
+* **Lưu Offline:** Lưu bài viết kèm **toàn bộ nội dung đã crawl** vào `localStorage` để có thể mở đọc trọn vẹn ngay cả khi mất mạng; bấm lần nữa để xóa khỏi bộ nhớ.
+* **Dịch Bài Viết (Translation):** Dịch tiêu đề, sapo và 5 đoạn đầu sang English, Français, 中文, 日本語, 한국어 qua `/api/translate`; chọn lại "Tiếng Việt (Gốc)" để về bản gốc.
+* **Xuất PDF:** In bài viết đang đọc ra PDF (dùng `window.print()`), tự ẩn thanh công cụ, bình luận, header và footer.
 * **Bình Luận & Bình Chọn:** Viết bình luận dưới bài viết và tham gia bình chọn ở cột bên phải.
 * **Báo Mất Kết Nối:** Tự hiện nhãn cảnh báo trên header khi thiết bị mất Internet.
 
@@ -70,7 +73,7 @@ Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ �
 
 ### 8. Bảo Mật & Hiệu Năng
 * **Chặn tải trang lạ (SSRF):** `/api/article` chỉ crawl bài từ 4 tên miền VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí; kiểm tra lại tên miền sau mỗi lần chuyển hướng, giới hạn tối đa 3 lần chuyển hướng và 3MB mỗi trang.
-* **Giới hạn số lần gọi (Rate Limit):** Tối đa 40 request / phút / IP cho các API crawl bài viết.
+* **Giới hạn số lần gọi (Rate Limit):** Tối đa 40 request / phút / IP cho các API crawl bài viết và dịch bài.
 * **Chống chèn mã độc (XSS):** Mọi dữ liệu lấy từ RSS đều được escape trước khi đưa vào giao diện; nội dung bài viết được lọc thêm lần nữa bằng **DOMPurify** ở trình duyệt.
 * **Cache Tài Nguyên Tĩnh:** CSS, JS, hình ảnh, icon được trình duyệt giữ 1 ngày (`Cache-Control: max-age=86400`) giúp tải lại trang nhanh hơn.
 
@@ -119,7 +122,7 @@ Toàn bộ trạng thái dùng chung của trang nằm trong một store duy nh�
 ```
 Web_bao_tin_tuc/
 ├── index.html      # Giao diện trang chủ & các modal
-├── server.js       # Server tĩnh + API (RSS, crawl bài, ảnh, tài chính)
+├── server.js       # Server tĩnh + API (RSS, crawl bài, dịch, ảnh, tài chính)
 ├── css/
 │   └── style.css   # Toàn bộ giao diện, chế độ sáng / tối, responsive
 └── js/
@@ -137,6 +140,9 @@ Web_bao_tin_tuc/
   *(Chỉ nhận bài từ vnexpress.net, tuoitre.vn, thanhnien.vn, dantri.com.vn)*
 * **Danh sách nguồn báo & chuyên mục:**
   `GET http://localhost:3000/api/sources`
+* **Dịch đoạn văn bản:**
+  `GET http://localhost:3000/api/translate?text=...&from=vi&to=en`
+  *(Hỗ trợ `to`: vi, en, fr, zh-CN, ja, ko | dùng dịch vụ MyMemory, cache 1 giờ)*
 * **Proxy ảnh VnExpress:**
   `GET http://localhost:3000/api/image?url=https://...vnecdn.net/...`
 * **Chỉ số tài chính, giá vàng & tỷ giá:**
