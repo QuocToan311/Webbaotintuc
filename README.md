@@ -46,7 +46,7 @@ Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ �
 ### 4. Tìm Kiếm Nhanh Gõ Tới Đâu Ra Tới Đó (Live Search)
 * Gõ từ 2 ký tự trở lên là hiện ngay tối đa 8 gợi ý bài viết ngay dưới ô tìm kiếm.
 * **Tìm không dấu:** gõ `bong da` hay `BÓNG ĐÁ` đều ra bài "Bóng đá...", từ khớp được tô màu trong tiêu đề.
-* Tìm trong **toàn bộ tin RSS đang tải** (kể cả tin chưa bấm "Xem thêm") và **bài đã lưu**, bài khớp tiêu đề được xếp lên trước.
+* Tìm trong **toàn bộ tin RSS đang tải** (kể cả tin chưa bấm "Xem thêm"), **bài đã lưu** và **bài đã đọc gần đây** (có nhãn "Đã đọc", tìm lại được cả bài đã trôi khỏi RSS), bài khớp tiêu đề được xếp lên trước.
 * Hỗ trợ bàn phím: `↑` `↓` chọn bài, `Enter` mở bài, `Esc` xóa từ khóa.
 
 ### 5. Nghe Tin Tức Tự Động & Báo Nói AI (Audio Playlist)
@@ -60,6 +60,7 @@ Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ �
 * **Tùy Chỉnh Cỡ Chữ (A+ / A-):** Tăng giảm cỡ chữ từ 13px đến 25px trong cửa sổ đọc bài, **cỡ chữ được nhớ** sau khi tải lại trang.
 * **Chế Độ Sáng / Tối (Dark & Light Theme):** Mặc định theo cài đặt sáng / tối của máy, chỉ lưu lại khi người dùng tự bấm đổi.
 * **Quản Lý Bài Viết Đọc Sau (Bookmarks):** Lưu bài viết vào `localStorage`, xem lại trong ngăn kéo "Đã lưu" bất cứ lúc nào.
+* **Lịch Sử Đọc (Đọc Gần Đây):** Tự ghi lại 30 bài mở đọc gần nhất, xem trong tab "Đọc gần đây" của ngăn kéo "Đã lưu"; tin đã đọc được tô nhạt trên trang chủ, có thể xóa từng bài hoặc xóa toàn bộ lịch sử.
 * **Lưu Offline:** Lưu bài viết kèm **toàn bộ nội dung đã crawl** vào `localStorage` để có thể mở đọc trọn vẹn ngay cả khi mất mạng; bấm lần nữa để xóa khỏi bộ nhớ.
 * **Dịch Bài Viết (Translation):** Dịch tiêu đề, sapo và 5 đoạn đầu sang English, Français, 中文, 日本語, 한국어 qua `/api/translate`; chọn lại "Tiếng Việt (Gốc)" để về bản gốc.
 * **Xuất PDF:** In bài viết đang đọc ra PDF (dùng `window.print()`), tự ẩn thanh công cụ, bình luận, header và footer.
@@ -91,6 +92,7 @@ Toàn bộ trạng thái dùng chung của trang nằm trong một store duy nh�
 | `preferences` | Theme, cỡ chữ | ✅ `vnews-theme`, `vnews-font-size` |
 | `rss` | Nguồn, chuyên mục, danh sách tin, số tin đang hiện, trạng thái tải | ✅ chỉ lưu nguồn báo `vnews-rss-source` |
 | `search` | Từ khóa tìm kiếm, bài đang chọn bằng phím | ❌ |
+| `history` | 30 bài đọc gần nhất (không lưu toàn văn) | ✅ `vnews-read-history` |
 
 **Cách hoạt động:**
 * Muốn thay đổi dữ liệu thì `store.dispatch(actions.xxx())`, không sửa biến trực tiếp.

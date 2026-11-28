@@ -3045,3 +3045,75 @@ img {
         font-size: 17px;
     }
 }
+
+/* ==========================================================================
+   Lịch sử đọc: tab trong ngăn kéo, nút xóa, tô nhạt tin đã đọc
+   ========================================================================== */
+
+/* .drawer-body có display:flex nên phải ghi rõ để thuộc tính hidden có tác dụng */
+.drawer-body[hidden] {
+  display: none;
+}
+
+.drawer-tabs {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.75rem 1.25rem 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.drawer-tab {
+  flex: 1;
+  padding: 0.55rem 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.drawer-tab:hover {
+  color: var(--text-primary);
+}
+
+.drawer-tab.active {
+  color: var(--accent-crimson);
+  border-bottom-color: var(--accent-crimson);
+}
+
+.history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.history-clear-btn {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent-crimson);
+  background: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.3rem 0.6rem;
+  cursor: pointer;
+}
+
+.history-clear-btn:hover {
+  background: var(--bg-elevated);
+}
+
+/* tin đã đọc: tiêu đề nhạt màu (khi rê chuột vẫn đổi màu như bình thường) */
+.is-read .card-title,
+.is-read .feed-item-title {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.search-suggest-badge.is-read {
+  color: var(--text-muted);
+}

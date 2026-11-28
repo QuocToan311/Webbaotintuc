@@ -217,6 +217,18 @@ function renderRssNews() {
   if (statusEl) {
     statusEl.textContent = `Đang hiển thị ${Math.min(rssVisibleCount, rssArticles.length)} trên tổng số ${rssArticles.length} bài viết mới nhất`;
   }
+
+  //vẽ lại tin xong => tô nhạt các tin đã đọc
+  markReadArticles();
+}
+
+//tin đã có trong lịch sử đọc => thêm class is-read (tiêu đề nhạt màu hơn)
+//chỉ đổi class chứ không vẽ lại cả danh sách để ảnh không bị tải lại
+function markReadArticles() {
+  const state = store.getState();
+  document.querySelectorAll('[data-rss-id]').forEach(el => {
+    el.classList.toggle('is-read', selectors.isRead(state, el.dataset.rssId));
+  });
 }
 
 function findRssArticle(id) {
@@ -403,6 +415,8 @@ function initBookmarks() {
 
   updateBookmarkUI();
 
+  renderHistoryList();
+
   let prevState = store.getState();
   store.subscribe(() => {
     const state = store.getState();
@@ -410,7 +424,17 @@ function initBookmarks() {
       updateBookmarkUI();
       if (currentArticleData) updateOfflineButtonState(currentArticleData.id);
     }
+    //lịch sử đọc thay đổi => vẽ lại tab 'Đọc gần đây' và tô nhạt tin đã đọc
+    if (state.history !== prevState.history) {
+      renderHistoryList();
+      markReadArticles();
+    }
     prevState = state;
+  });
+
+  //bấm tab 'Đã lưu' / 'Đọc gần đây' trong ngăn kéo
+  document.querySelectorAll('.drawer-tab').forEach(tab => {
+    tab.addEventListener('click', () => switchDrawerTab(tab.dataset.tab));
   });
 
   if (bookmarkBtn) {
@@ -432,6 +456,8 @@ function openBookmarksDrawer() {
 
   if (drawer && drawerBackdrop) {
     renderBookmarksList();
+    //mở ngăn kéo từ nút Đã lưu => luôn về tab 'Đã lưu'
+    switchDrawerTab('bookmarks');
     drawer.classList.add('active');
     drawerBackdrop.classList.add('active');
   }
@@ -507,6 +533,96 @@ function renderBookmarksList() {
       closeBookmarksDrawer();
     } else if (removeEl) {
       toggleBookmark({ id: removeEl.dataset.id });
+    }
+  };
+}
+
+//đổi tab trong ngăn kéo, tab = 'bookmarks' | 'history'
+function switchDrawerTab(tab) {
+  const bookmarksList = document.getElementById('bookmarks-list');
+  const historyList = document.getElementById('history-list');
+  const titleEl = document.getElementById('drawer-title-text');
+
+  //đổi trạng thái nút tab
+  document.querySelectorAll('.drawer-tab').forEach(btn => {
+    const active = btn.dataset.tab === tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
+  //hiện danh sách của tab đang chọn
+  if (bookmarksList) bookmarksList.hidden = tab !== 'bookmarks';
+  if (historyList) historyList.hidden = tab !== 'history';
+
+  //đổi tiêu đề ngăn kéo
+  if (titleEl) titleEl.textContent = tab === 'history' ? 'Bài Viết Đọc Gần Đây' : 'Bài Viết Đã Lưu Đọc Sau';
+}
+
+//đổi giờ đọc sang chữ dễ đọc, vd 'Vừa xong', '5 phút trước', '28/11 14:30'
+function formatReadAt(timestamp) {
+  const minutes = Math.floor((Date.now() - timestamp) / 60000);
+  if (minutes < 1) return 'Vừa xong';
+  if (minutes < 60) return `${minutes} phút trước`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} giờ trước`;
+
+  const date = new Date(timestamp);
+  const pad = number => String(number).padStart(2, '0');
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function renderHistoryList() {
+  const history = store.getState().history;
+  const listEl = document.getElementById('history-list');
+  if (!listEl) return;
+
+  //chưa đọc bài nào => hiện hướng dẫn
+  if (history.length === 0) {
+    listEl.innerHTML = `
+      <div style="text-align: center; padding: 3rem 1rem; color: var(--text-muted);">
+        <i class="fa-solid fa-clock-rotate-left" style="font-size: 2.5rem; margin-bottom: 1rem; display: block; opacity: 0.5;"></i>
+        <p style="font-weight: 600;">Chưa có bài viết nào được đọc</p>
+        <p style="font-size: 0.8125rem; margin-top: 0.35rem;">Các bài bạn mở đọc sẽ tự hiện ở đây (tối đa ${HISTORY_MAX} bài gần nhất).</p>
+      </div>
+    `;
+    return;
+  }
+
+  //thanh trên cùng: số bài + nút xóa toàn bộ
+  const toolbar = `
+    <div class="history-toolbar">
+      <span>${history.length} bài đọc gần nhất</span>
+      <button type="button" class="history-clear-btn">
+        <i class="fa-solid fa-trash-can"></i> Xóa lịch sử
+      </button>
+    </div>
+  `;
+
+  listEl.innerHTML = toolbar + history.map(item => `
+    <div class="bookmark-item" style="display: flex; gap: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--border-subtle); align-items: center;">
+      <div style="flex: 1;">
+        <span style="font-size: 0.7rem; font-weight: 700; color: var(--accent-crimson); text-transform: uppercase;">${escapeHtml(item.category || item.source || 'Tin tức')}</span>
+        <h5 class="history-open" data-id="${escapeAttribute(item.id)}" style="font-size: 0.85rem; font-weight: 600; line-height: 1.35; margin: 0.2rem 0; cursor: pointer;">${escapeHtml(item.title)}</h5>
+        <span style="font-size: 0.75rem; color: var(--text-muted);"><i class="fa-regular fa-clock"></i> Đọc ${escapeHtml(formatReadAt(item.readAt))}</span>
+      </div>
+      <button class="history-remove" data-id="${escapeAttribute(item.id)}" style="color: var(--text-muted); padding: 0.4rem; border-radius: 4px;" title="Xóa khỏi lịch sử">
+        <i class="fa-solid fa-trash-can"></i>
+      </button>
+    </div>
+  `).join('');
+
+  //gán bằng "=" giống danh sách Đã lưu để không bị gắn trùng sự kiện
+  listEl.onclick = (event) => {
+    const openEl = event.target.closest('.history-open');
+    const removeEl = event.target.closest('.history-remove');
+    const clearEl = event.target.closest('.history-clear-btn');
+    if (openEl) {
+      openReaderModalById(openEl.dataset.id);
+      closeBookmarksDrawer();
+    } else if (removeEl) {
+      store.dispatch(actions.removeHistory(removeEl.dataset.id));
+    } else if (clearEl) {
+      //hỏi lại trước khi xóa hết
+      if (confirm('Xóa toàn bộ lịch sử đọc?')) store.dispatch(actions.clearHistory());
     }
   };
 }
@@ -893,6 +1009,10 @@ function updateArticleFontSize() {
 }
 function openReaderModal(article) {
   currentArticleData = article;
+
+  //mở bài => ghi vào lịch sử đọc
+  if (article && article.id) store.dispatch(actions.addHistory(article));
+
   currentModalLang = 'vi';
   const translateSelect = document.getElementById('modal-translate-select');
   if (translateSelect) translateSelect.value = 'vi';
@@ -1101,7 +1221,7 @@ async function translateModalArticle(targetLang) {
 }
 
 function openReaderModalById(id) {
-  const { bookmarks, offline: offlineArticles } = store.getState();
+  const { bookmarks, offline: offlineArticles, history } = store.getState();
   const rssArticles = store.getState().rss.items;
   const mockArticles = [
     NEWS_DATA.mainHero,
@@ -1114,6 +1234,8 @@ function openReaderModalById(id) {
     offlineArticles.find(item => item.id === id) ||
     rssArticles.find(item => item.id === id) ||
     bookmarks.find(item => item.id === id) ||
+    //bài đã trôi khỏi RSS => lấy từ lịch sử (có link nên vẫn tải lại được toàn văn)
+    history.find(item => item.id === id) ||
     mockArticles.find(item => item.id === id);
 
   if (!article) {
@@ -1240,13 +1362,14 @@ function initSearch() {
   const suggestBox = document.getElementById('search-suggest');
   if (!searchInput || !suggestBox) return;
 
-  //vẽ lại gợi ý khi từ khóa, tin RSS hoặc bài đã lưu thay đổi
+  //vẽ lại gợi ý khi từ khóa, tin RSS, bài đã lưu hoặc lịch sử đọc thay đổi
   //(vd RSS tự làm mới 5 phút trong lúc đang gõ => gợi ý tự cập nhật)
   let prevState = store.getState();
   store.subscribe(() => {
     const state = store.getState();
     if (state.search !== prevState.search || state.rss.items !== prevState.rss.items ||
-        state.bookmarks !== prevState.bookmarks || state.offline !== prevState.offline) {
+        state.bookmarks !== prevState.bookmarks || state.offline !== prevState.offline ||
+        state.history !== prevState.history) {
       renderSearchResults();
     }
     prevState = state;
@@ -1335,6 +1458,8 @@ function renderSearchResults() {
   } else {
     suggestBox.innerHTML = items.map((item, index) => {
       const isSaved = selectors.isBookmarked(state, item.id) || selectors.isOffline(state, item.id);
+      //đã lưu thì hiện nhãn 'Đã lưu', chưa lưu nhưng đã đọc thì hiện 'Đã đọc'
+      const isRead = !isSaved && selectors.isRead(state, item.id);
       return `
         <div class="search-suggest-item${index === activeIndex ? ' is-active' : ''}" id="search-option-${index}"
           role="option" aria-selected="${index === activeIndex}" data-search-id="${escapeAttribute(item.id)}">
@@ -1342,6 +1467,7 @@ function renderSearchResults() {
           <div class="search-suggest-meta">
             <span>${escapeHtml(item.source || item.category || 'Tin tức')}</span>
             ${isSaved ? '<span class="search-suggest-badge"><i class="fa-solid fa-bookmark"></i> Đã lưu</span>' : ''}
+            ${isRead ? '<span class="search-suggest-badge is-read"><i class="fa-solid fa-clock-rotate-left"></i> Đã đọc</span>' : ''}
           </div>
         </div>
       `;

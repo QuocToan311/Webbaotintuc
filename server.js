@@ -2,6 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
+const crypto = require('crypto');
 
 const PORT = 3000;
 const CACHE_TTL = 5 * 60 * 1000;
@@ -170,24 +171,29 @@ function stripTags(value = '') {
 
 function parseRss(xml, sourceName) {
   const items = [...xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)];
-  return items.map((match, index) => {
+  return items.map(match => {
     const block = match[1];
     const description = getTag(block, 'description');
     const link = getTag(block, 'link') || (block.match(/<link[^>]*>([\s\S]*?)<\/link>/i) || [])[1] || '';
+    const cleanLink = decodeXml(link.trim());
     const title = stripTags(getTag(block, 'title'));
     const publishedAt = getTag(block, 'pubDate') || getTag(block, 'dc:date');
     return {
-      id: `${sourceName.toLowerCase().replace(/\W/g, '')}-${index}-${Buffer.from(link).toString('base64url').slice(0, 12)}`,
+      //id tạo từ mã băm của toàn bộ link => mỗi bài 1 id cố định, không đổi khi RSS làm mới hay đổi vị trí
+      id: `${sourceName.toLowerCase().replace(/\W/g, '')}-${crypto.createHash('sha1').update(cleanLink).digest('hex').slice(0, 12)}`,
       source: sourceName,
       title,
-      link: decodeXml(link.trim()),
+      link: cleanLink,
       sapo: stripTags(description).slice(0, 320),
       description,
       image: getImage(block, description),
       publishedAt,
       category: sourceName
     };
-  }).filter(item => item.title && item.link);
+  }).filter((item, index, list) =>
+    //bỏ bài thiếu tiêu đề / link và bài bị lặp lại trong cùng 1 RSS (trùng id)
+    item.title && item.link && list.findIndex(other => other.id === item.id) === index
+  );
 }
 
 async function fetchText(url, { allowHost } = {}) {

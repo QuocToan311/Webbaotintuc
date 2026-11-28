@@ -1,5 +1,5 @@
 /* ==========================================================================
-   VNEWS 24H - Redux Store (Bookmarks & Offline & Thời tiết & Cài đặt & RSS & Tìm kiếm)
+   VNEWS 24H - Redux Store (Bookmarks & Offline & Thời tiết & Cài đặt & RSS & Tìm kiếm & Lịch sử đọc)
    ========================================================================== */
 
 // ---- Action types ----
@@ -22,7 +22,10 @@ const ActionTypes = {
   RSS_LOAD_MORE: 'rss/loadMore',
   SEARCH_QUERY_CHANGED: 'search/queryChanged',
   SEARCH_ACTIVE_MOVED: 'search/activeMoved',
-  SEARCH_CLEARED: 'search/cleared'
+  SEARCH_CLEARED: 'search/cleared',
+  HISTORY_ADDED: 'history/added',
+  HISTORY_REMOVED: 'history/removed',
+  HISTORY_CLEARED: 'history/cleared'
 };
 
 // ---- Action creators ----
@@ -59,7 +62,29 @@ const actions = {
   //bấm phím lên / xuống, payload = { step: 1 | -1, total: số kết quả đang hiện }
   moveSearchActive: (step, total) => ({ type: ActionTypes.SEARCH_ACTIVE_MOVED, payload: { step, total } }),
   //bấm Esc hoặc đã mở bài => xóa ô tìm kiếm
-  clearSearch: () => ({ type: ActionTypes.SEARCH_CLEARED })
+  clearSearch: () => ({ type: ActionTypes.SEARCH_CLEARED }),
+  //mở 1 bài => ghi vào lịch sử đọc
+  //chỉ giữ thông tin ngắn (không lưu toàn văn) để localStorage không bị đầy
+  //giờ đọc lấy ở đây chứ không lấy trong reducer để reducer vẫn là hàm thuần
+  addHistory: article => ({
+    type: ActionTypes.HISTORY_ADDED,
+    payload: {
+      id: article.id,
+      title: article.title || '',
+      sapo: article.sapo || '',
+      image: article.image || '',
+      link: article.link || '',
+      source: article.source || '',
+      category: article.category || '',
+      publishedAt: article.publishedAt || '',
+      readTime: article.readTime || '',
+      readAt: Date.now()
+    }
+  }),
+  //bấm thùng rác ở 1 bài trong lịch sử, payload = id bài
+  removeHistory: id => ({ type: ActionTypes.HISTORY_REMOVED, payload: id }),
+  //bấm 'Xóa lịch sử'
+  clearHistory: () => ({ type: ActionTypes.HISTORY_CLEARED })
 };
 
 // ---- Đọc/ghi localStorage an toàn ----
@@ -290,6 +315,23 @@ function searchReducer(state = initialSearchState, action) {
   }
 }
 
+//lịch sử đọc: chỉ giữ 30 bài mới đọc gần nhất
+const HISTORY_MAX = 30;
+
+function historyReducer(state = loadList('vnews-read-history'), action) {
+  switch (action.type) {
+    case ActionTypes.HISTORY_ADDED:
+      //đọc lại bài cũ => đưa bài đó lên đầu, không thêm bản trùng
+      return [action.payload, ...state.filter(item => item.id !== action.payload.id)].slice(0, HISTORY_MAX);
+    case ActionTypes.HISTORY_REMOVED:
+      return state.filter(item => item.id !== action.payload);
+    case ActionTypes.HISTORY_CLEARED:
+      return [];
+    default:
+      return state;
+  }
+}
+
 //bỏ dấu tiếng Việt + viết thường, vd 'Bóng Đá' => 'bong da'
 //giữ nguyên độ dài chuỗi (mỗi ký tự => đúng 1 ký tự) để tô đậm đúng vị trí trong tiêu đề gốc
 //NFC trước để chữ có dấu gõ kiểu tổ hợp (e + dấu) gộp lại thành 1 ký tự
@@ -314,10 +356,10 @@ function selectSearchResults(state) {
   const words = getSearchWords(state.search.query);
   if (words.join(' ').length < SEARCH_MIN_LENGTH) return { words, items: [], total: 0 };
 
-  //gom tin RSS (cả tin chưa bấm 'Xem thêm') + bài đã lưu, bỏ bài trùng id
+  //gom tin RSS (cả tin chưa bấm 'Xem thêm') + bài đã lưu + bài đã đọc, bỏ bài trùng id
   //RSS lỗi và đang hiện dữ liệu mẫu => rss.items chính là dữ liệu mẫu
   const seen = new Set();
-  const pool = [...state.rss.items, ...state.offline, ...state.bookmarks].filter(item => {
+  const pool = [...state.rss.items, ...state.offline, ...state.bookmarks, ...state.history].filter(item => {
     if (!item || !item.id || !item.title || seen.has(item.id)) return false;
     seen.add(item.id);
     return true;
@@ -344,7 +386,8 @@ function selectSearchResults(state) {
 // ---- Selectors ----
 const selectors = {
   isBookmarked: (state, id) => state.bookmarks.some(item => item.id === id),
-  isOffline: (state, id) => state.offline.some(item => item.id === id)
+  isOffline: (state, id) => state.offline.some(item => item.id === id),
+  isRead: (state, id) => state.history.some(item => item.id === id)
 };
 
 // ---- Tạo store (tự kết nối Redux DevTools nếu có cài extension) ----
@@ -355,7 +398,8 @@ const store = Redux.createStore(
     weather: weatherReducer,
     preferences: preferencesReducer,
     rss: rssReducer,
-    search: searchReducer
+    search: searchReducer,
+    history: historyReducer
   }),
   window.__REDUX_DEVTOOLS_EXTENSION__ && window.__REDUX_DEVTOOLS_EXTENSION__()
 );
@@ -366,6 +410,7 @@ store.subscribe(() => {
   const state = store.getState();
   if (state.bookmarks !== lastPersistedState.bookmarks) saveList('vnews-bookmarks', state.bookmarks);
   if (state.offline !== lastPersistedState.offline) saveList('vnews-offline-articles', state.offline);
+  if (state.history !== lastPersistedState.history) saveList('vnews-read-history', state.history);
 
   const prefs = state.preferences;
   const lastPrefs = lastPersistedState.preferences;

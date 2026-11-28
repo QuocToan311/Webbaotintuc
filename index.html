@@ -21,7 +21,7 @@
   <meta property="og:image" content="assets/images/hero.jpg">
   <!-- Icons & Fonts -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-  <link rel="stylesheet" href="css/style.css?v=1795867515135">
+  <link rel="stylesheet" href="css/style.css?v=1795880771075">
 
   <!-- JSON-LD Structured Data for NewsMediaOrganization -->
   <script type="application/ld+json">
@@ -869,22 +869,34 @@
   <aside class="bookmarks-drawer" id="bookmarks-drawer">
     <div class="drawer-header">
       <h3 style="font-size: 1rem; font-weight: 800; display: flex; align-items: center; gap: 0.5rem;">
-        <i class="fa-solid fa-bookmark" style="color: var(--accent-crimson);"></i> Bài Viết Đã Lưu Đọc Sau
+        <i class="fa-solid fa-bookmark" style="color: var(--accent-crimson);"></i> <span id="drawer-title-text">Bài Viết Đã Lưu Đọc Sau</span>
       </h3>
       <button id="drawer-close-btn" class="modal-close-btn" style="width: 30px; height: 30px; font-size: 1.1rem;">
         <i class="fa-solid fa-xmark"></i>
       </button>
     </div>
+    <!-- Tab Đã lưu / Đọc gần đây -->
+    <div class="drawer-tabs" role="tablist">
+      <button type="button" class="drawer-tab active" data-tab="bookmarks" role="tab" aria-selected="true">
+        <i class="fa-solid fa-bookmark"></i> Đã lưu
+      </button>
+      <button type="button" class="drawer-tab" data-tab="history" role="tab" aria-selected="false">
+        <i class="fa-solid fa-clock-rotate-left"></i> Đọc gần đây
+      </button>
+    </div>
     <div class="drawer-body" id="bookmarks-list">
       <!-- Bookmarks dynamically rendered -->
+    </div>
+    <!-- Lịch sử đọc, render trong renderHistoryList() -->
+    <div class="drawer-body" id="history-list" hidden>
     </div>
   </aside>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/redux/4.2.1/redux.min.js"></script>
-  <script src="js/store.js?v=1795855057505"></script>
+  <script src="js/store.js?v=1795880771075"></script>
   <script src="js/data.js"></script>
-  <script src="js/app.js?v=1795855057505"></script>
+  <script src="js/app.js?v=1795880771075"></script>
 
   <!-- ======================================================================
        POPUP / MODAL CHI TIẾT TÀI CHÍNH & THỊ TRƯỜNG
