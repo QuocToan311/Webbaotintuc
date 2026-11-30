@@ -3,7 +3,8 @@
 Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ đa phương tiện, giao diện chuẩn báo chí cao cấp (Editorial Design), tích hợp đầy đủ hệ thống **xử lý RSS đa nguồn, bóc tách XML thời gian thực, tự động crawl bài viết toàn văn, tìm kiếm không dấu, nghe tin tức tự động bằng giọng nói AI** và quản lý trạng thái tập trung bằng **Redux**.
 
 ---
-https://github.com/user-attachments/assets/439f64d6-9310-497c-b54d-a4a0070f5a5c"
+[https://github.com/user-attachments/assets/439f64d6-9310-497c-b54d-a4a0070f5a5c"](https://github.com/user-attachments/assets/439f64d6-9310-497c-b54d-a4a0070f5a5c
+)
 
 ## 🌟 Các Tính Năng Đã Hiện Thực
 
