@@ -4,6 +4,8 @@ Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ �
 
 ---
 
+<img src="https://github.com/user-attachments/assets/439f64d6-9310-497c-b54d-a4a0070f5a5c" width=200>
+
 ## 🌟 Các Tính Năng Đã Hiện Thực
 
 ### 1. Phân Hệ Xử Lý RSS Đa Nguồn & Bóc Tách XML Thời Gian Thực
