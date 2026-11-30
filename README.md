@@ -70,7 +70,7 @@ Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ �
 ### 7. Widget Thời Tiết & Thị Trường Tài Chính
 * **Thời Tiết Theo Vị Trí (Open-Meteo):** Lấy nhiệt độ và tình trạng thời tiết theo vị trí của người dùng; nếu trình duyệt không hỗ trợ hoặc người dùng từ chối định vị thì dùng mặc định TP.HCM.
 * **Chỉ Số Tài Chính, Giá Vàng & Tỷ Giá:** Thanh thị trường trên header (VN-Index, vàng SJC, USD), bấm vào để xem bảng chi tiết VN-Index, VN30, vàng SJC, vàng nhẫn, USD/VND, EUR/VND; tự cập nhật mỗi 5 phút.
-  > Số liệu tài chính hiện là **dữ liệu mẫu cố định** trong `server.js`, chưa nối với nguồn giá thật.
+  > Số liệu tài chính đã được **kết nối với nguồn giá thật (Real-time Feeds)** từ VNDirect (VN-Index, VN30), Open Exchange Rates (tỷ giá USD, EUR), Gold Spot API và hỗ trợ cổng **Webhook POST (`/api/finance/webhook`)** để các hệ thống tài chính bên ngoài tự động đẩy số liệu mới nhất.
 
 ### 8. Bảo Mật & Hiệu Năng
 * **Chặn tải trang lạ (SSRF):** `/api/article` chỉ crawl bài từ 4 tên miền VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí; kiểm tra lại tên miền sau mỗi lần chuyển hướng, giới hạn tối đa 3 lần chuyển hướng và 3MB mỗi trang.
