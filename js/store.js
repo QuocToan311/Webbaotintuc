@@ -1,5 +1,5 @@
 /* ==========================================================================
-   VNEWS 24H - Redux Store (Bookmarks & Offline & Thời tiết & Cài đặt & RSS & Tìm kiếm & Lịch sử đọc)
+   VNEWS 24H - Redux Store (Bookmarks & Offline & Thời tiết & Cài đặt & RSS & Tìm kiếm & Lịch sử đọc & Cửa sổ đọc bài)
    ========================================================================== */
 
 // ---- Action types ----
@@ -25,7 +25,16 @@ const ActionTypes = {
   SEARCH_CLEARED: 'search/cleared',
   HISTORY_ADDED: 'history/added',
   HISTORY_REMOVED: 'history/removed',
-  HISTORY_CLEARED: 'history/cleared'
+  HISTORY_CLEARED: 'history/cleared',
+  READER_OPENED: 'reader/opened',
+  READER_CLOSED: 'reader/closed',
+  READER_FOCUS_TOGGLED: 'reader/focusToggled',
+  READER_CONTENT_REQUESTED: 'reader/contentRequested',
+  READER_CONTENT_RECEIVED: 'reader/contentReceived',
+  READER_CONTENT_FAILED: 'reader/contentFailed',
+  READER_LANG_CHANGED: 'reader/langChanged',
+  READER_TRANSLATE_RECEIVED: 'reader/translateReceived',
+  READER_TRANSLATE_FAILED: 'reader/translateFailed'
 };
 
 // ---- Action creators ----
@@ -84,7 +93,25 @@ const actions = {
   //bấm thùng rác ở 1 bài trong lịch sử, payload = id bài
   removeHistory: id => ({ type: ActionTypes.HISTORY_REMOVED, payload: id }),
   //bấm 'Xóa lịch sử'
-  clearHistory: () => ({ type: ActionTypes.HISTORY_CLEARED })
+  clearHistory: () => ({ type: ActionTypes.HISTORY_CLEARED }),
+  //mở cửa sổ đọc bài, payload = bài viết
+  openReader: article => ({ type: ActionTypes.READER_OPENED, payload: article }),
+  //đóng cửa sổ đọc bài (nút X, bấm nền tối, phím Esc)
+  closeReader: () => ({ type: ActionTypes.READER_CLOSED }),
+  //bấm nút 'Chế độ đọc tập trung'
+  toggleFocusMode: () => ({ type: ActionTypes.READER_FOCUS_TOGGLED }),
+  //bắt đầu gọi /api/article, payload = id bài
+  requestArticleContent: id => ({ type: ActionTypes.READER_CONTENT_REQUESTED, payload: id }),
+  //tải toàn văn xong, payload = { id, article } (article = kết quả crawl)
+  receiveArticleContent: (id, article) => ({ type: ActionTypes.READER_CONTENT_RECEIVED, payload: { id, article } }),
+  //tải toàn văn lỗi, payload = { id, message }
+  failArticleContent: (id, message) => ({ type: ActionTypes.READER_CONTENT_FAILED, payload: { id, message } }),
+  //chọn ngôn ngữ trong ô dịch, payload = 'vi' | 'en' | 'fr' | 'zh-CN' | 'ja' | 'ko'
+  changeReaderLang: lang => ({ type: ActionTypes.READER_LANG_CHANGED, payload: lang }),
+  //dịch xong, payload = { id, lang, translated: { title, sapo, paragraphs } }
+  receiveTranslation: (id, lang, translated) => ({ type: ActionTypes.READER_TRANSLATE_RECEIVED, payload: { id, lang, translated } }),
+  //dịch lỗi, payload = { id, lang, message }
+  failTranslation: (id, lang, message) => ({ type: ActionTypes.READER_TRANSLATE_FAILED, payload: { id, lang, message } })
 };
 
 // ---- Đọc/ghi localStorage an toàn ----
@@ -332,6 +359,84 @@ function historyReducer(state = loadList('vnews-read-history'), action) {
   }
 }
 
+//cửa sổ đọc bài: chỉ là trạng thái tạm, không lưu localStorage
+const initialReaderState = {
+  isOpen: false,
+  article: null,          //bài đang mở (đã gộp toàn văn nếu tải xong)
+  contentStatus: 'idle',  //idle | loading | success | error (tải toàn văn)
+  lang: 'vi',             //ngôn ngữ đang chọn trong ô dịch
+  translateStatus: 'idle', //idle | loading | success | error
+  translated: null,       //bản dịch { title, sapo, paragraphs }
+  focusMode: false,
+  fullTextCache: {}       //toàn văn đã tải trong phiên này theo id => mở lại bài không phải tải lại
+};
+
+//kết quả trả về có đúng là của bài đang mở không (người dùng có thể đã mở bài khác trong lúc chờ)
+function isCurrentArticle(state, id) {
+  return Boolean(state.article) && state.article.id === id;
+}
+
+function readerReducer(state = initialReaderState, action) {
+  switch (action.type) {
+    case ActionTypes.READER_OPENED: {
+      //bài đã tải toàn văn trước đó => gộp luôn, khỏi gọi lại API
+      const cached = state.fullTextCache[action.payload.id];
+      return {
+        ...state,
+        isOpen: true,
+        article: cached ? { ...action.payload, ...cached } : action.payload,
+        contentStatus: 'idle',
+        //mở bài mới => về tiếng Việt và tắt chế độ tập trung (giữ như cũ)
+        lang: 'vi',
+        translateStatus: 'idle',
+        translated: null,
+        focusMode: false
+      };
+    }
+    case ActionTypes.READER_CLOSED:
+      return { ...state, isOpen: false, focusMode: false };
+    case ActionTypes.READER_FOCUS_TOGGLED:
+      return { ...state, focusMode: !state.focusMode };
+    case ActionTypes.READER_CONTENT_REQUESTED:
+      return isCurrentArticle(state, action.payload) ? { ...state, contentStatus: 'loading' } : state;
+    case ActionTypes.READER_CONTENT_RECEIVED: {
+      const { id, article } = action.payload;
+      //luôn ghi vào cache, nhưng chỉ đổi bài đang hiện nếu đúng bài đó
+      const fullTextCache = { ...state.fullTextCache, [id]: article };
+      if (!isCurrentArticle(state, id)) return { ...state, fullTextCache };
+      return {
+        ...state,
+        fullTextCache,
+        article: { ...state.article, ...article },
+        contentStatus: 'success'
+      };
+    }
+    case ActionTypes.READER_CONTENT_FAILED:
+      return isCurrentArticle(state, action.payload.id) ? { ...state, contentStatus: 'error' } : state;
+    case ActionTypes.READER_LANG_CHANGED:
+      //chọn tiếng Việt => về bản gốc, ngôn ngữ khác => bắt đầu dịch
+      return {
+        ...state,
+        lang: action.payload,
+        translateStatus: action.payload === 'vi' ? 'idle' : 'loading',
+        translated: null
+      };
+    case ActionTypes.READER_TRANSLATE_RECEIVED: {
+      const { id, lang, translated } = action.payload;
+      //bỏ qua kết quả cũ nếu đã đổi bài hoặc đổi ngôn ngữ trong lúc chờ
+      if (!isCurrentArticle(state, id) || state.lang !== lang) return state;
+      return { ...state, translateStatus: 'success', translated };
+    }
+    case ActionTypes.READER_TRANSLATE_FAILED: {
+      const { id, lang } = action.payload;
+      if (!isCurrentArticle(state, id) || state.lang !== lang) return state;
+      return { ...state, translateStatus: 'error' };
+    }
+    default:
+      return state;
+  }
+}
+
 //bỏ dấu tiếng Việt + viết thường, vd 'Bóng Đá' => 'bong da'
 //giữ nguyên độ dài chuỗi (mỗi ký tự => đúng 1 ký tự) để tô đậm đúng vị trí trong tiêu đề gốc
 //NFC trước để chữ có dấu gõ kiểu tổ hợp (e + dấu) gộp lại thành 1 ký tự
@@ -399,7 +504,8 @@ const store = Redux.createStore(
     preferences: preferencesReducer,
     rss: rssReducer,
     search: searchReducer,
-    history: historyReducer
+    history: historyReducer,
+    reader: readerReducer
   }),
   window.__REDUX_DEVTOOLS_EXTENSION__ && window.__REDUX_DEVTOOLS_EXTENSION__()
 );

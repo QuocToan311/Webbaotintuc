@@ -95,6 +95,7 @@ Toàn bộ trạng thái dùng chung của trang nằm trong một store duy nh�
 | `rss` | Nguồn, chuyên mục, danh sách tin, số tin đang hiện, trạng thái tải | ✅ chỉ lưu nguồn báo `vnews-rss-source` |
 | `search` | Từ khóa tìm kiếm, bài đang chọn bằng phím | ❌ |
 | `history` | 30 bài đọc gần nhất (không lưu toàn văn) | ✅ `vnews-read-history` |
+| `reader` | Bài đang mở, trạng thái tải toàn văn, ngôn ngữ & bản dịch, chế độ tập trung | ❌ |
 
 **Cách hoạt động:**
 * Muốn thay đổi dữ liệu thì `store.dispatch(actions.xxx())`, không sửa biến trực tiếp.

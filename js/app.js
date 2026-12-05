@@ -422,7 +422,8 @@ function initBookmarks() {
     const state = store.getState();
     if (state.bookmarks !== prevState.bookmarks || state.offline !== prevState.offline) {
       updateBookmarkUI();
-      if (currentArticleData) updateOfflineButtonState(currentArticleData.id);
+      const openedArticle = store.getState().reader.article;
+      if (openedArticle) updateOfflineButtonState(openedArticle.id);
     }
     //lịch sử đọc thay đổi => vẽ lại tab 'Đọc gần đây' và tô nhạt tin đã đọc
     if (state.history !== prevState.history) {
@@ -878,9 +879,16 @@ function pauseAudio() {
    6. Reader Modal
    6. Reader Modal (Chế Độ Đọc Bài Báo Chi Tiết & Bình Luận & Dịch Thuật)
    ========================================================================== */
-let currentArticleData = null;
-let currentOriginalContent = null;
-let currentModalLang = 'vi';
+//bài đang mở, ngôn ngữ, trạng thái tải / dịch, chế độ tập trung đều nằm trong store.getState().reader
+
+//tên ngôn ngữ hiện trên dòng báo 'Đang dịch sang ...'
+const LANG_NAMES = {
+  'en': 'English',
+  'fr': 'Français',
+  'zh-CN': '中文',
+  'ja': '日本語',
+  'ko': '한국어'
+};
 
 const LANG_TTS_MAP = {
   'vi': 'vi-VN',
@@ -911,10 +919,43 @@ function initArticleReader() {
   //áp dụng cỡ chữ đã lưu ngay khi vào trang
   updateArticleFontSize();
 
+  //vẽ lại cửa sổ đọc bài mỗi khi store.reader thay đổi
+  let prevReader = store.getState().reader;
+  store.subscribe(() => {
+    const reader = store.getState().reader;
+    if (reader === prevReader) return;
+
+    //mở / đóng cửa sổ
+    if (reader.isOpen !== prevReader.isOpen) renderReaderVisibility(reader.isOpen);
+
+    //bật / tắt chế độ tập trung
+    if (reader.focusMode !== prevReader.focusMode) renderFocusMode(reader.focusMode);
+
+    //đổi bài, tải xong toàn văn, đổi ngôn ngữ hoặc dịch xong => vẽ lại nội dung
+    if (reader.article !== prevReader.article || reader.contentStatus !== prevReader.contentStatus ||
+        reader.lang !== prevReader.lang || reader.translateStatus !== prevReader.translateStatus ||
+        reader.translated !== prevReader.translated) {
+      renderReaderContent(reader);
+      renderReaderStatus(reader);
+    }
+    prevReader = reader;
+  });
+
   if (closeBtn) {
     closeBtn.addEventListener('click', closeReaderModal);
   }
   const translateSelect = document.getElementById('modal-translate-select');
+
+  //bấm nút 'Thử lại' (dịch lỗi) hoặc 'Tải lại' (tải toàn văn lỗi)
+  if (readerCard) {
+    readerCard.addEventListener('click', (e) => {
+      const retryBtn = e.target.closest('[data-reader-retry]');
+      if (!retryBtn) return;
+      const { article, lang } = store.getState().reader;
+      if (retryBtn.dataset.readerRetry === 'translate') translateModalArticle(lang);
+      if (retryBtn.dataset.readerRetry === 'content' && article) loadFullArticle(article);
+    });
+  }
 
   if (modal) {
     modal.addEventListener('click', (e) => {
@@ -923,28 +964,25 @@ function initArticleReader() {
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeReaderModal();
+    //chỉ đóng khi cửa sổ đang mở
+    if (e.key === 'Escape' && store.getState().reader.isOpen) closeReaderModal();
   });
 
   // Bật / tắt chế độ đọc tập trung.
-  if (focusBtn && readerCard) {
+  if (focusBtn) {
     focusBtn.addEventListener('click', () => {
-      const active = readerCard.classList.toggle('focus-mode');
+      store.dispatch(actions.toggleFocusMode());
+    });
+  }
 
-      focusBtn.innerHTML = active
-        ? '<i class="fa-solid fa-xmark"></i><span>Thoát chế độ tập trung</span>'
-        : '<i class="fa-solid fa-book-open"></i><span>Chế độ đọc tập trung</span>';
+  //chọn ngôn ngữ => dịch bài
+  if (translateSelect) {
+    translateSelect.addEventListener('change', (e) => {
+      translateModalArticle(e.target.value);
     });
   }
 
   // Tăng cỡ chữ.
-  if (translateSelect) {
-    translateSelect.addEventListener('change', async (e) => {
-      const targetLang = e.target.value;
-      await translateModalArticle(targetLang);
-    });
-  }
-
   if (fontPlusBtn) {
     fontPlusBtn.addEventListener('click', () => {
       //giới hạn 13 - 25px do reducer kiểm tra
@@ -1008,69 +1046,16 @@ function updateArticleFontSize() {
   }
 }
 function openReaderModal(article) {
-  currentArticleData = article;
+  if (!article) return;
 
   //mở bài => ghi vào lịch sử đọc
-  if (article && article.id) store.dispatch(actions.addHistory(article));
+  if (article.id) store.dispatch(actions.addHistory(article));
 
-  currentModalLang = 'vi';
-  const translateSelect = document.getElementById('modal-translate-select');
-  if (translateSelect) translateSelect.value = 'vi';
+  //đưa bài vào store => subscribe trong initArticleReader tự vẽ tiêu đề, ảnh, nội dung, mở cửa sổ
+  store.dispatch(actions.openReader(article));
 
   // Cập nhật trạng thái nút Lưu Offline
   updateOfflineButtonState(article.id);
-
-  const modal = document.getElementById('reader-modal');
-  if (!modal) return;
-
-  // Reset chế độ đọc tập trung khi mở bài viết mới.
-  const readerCard = modal.querySelector('.reader-modal-card');
-  if (readerCard) readerCard.classList.remove('focus-mode');
-
-  const focusBtn = document.getElementById('focus-mode-btn');
-  if (focusBtn) {
-    focusBtn.innerHTML = '<i class="fa-solid fa-book-open"></i><span>Chế độ đọc tập trung</span>';
-  }
-  const defaultContent = article.content || `<p>${article.sapo || ''}</p><p>Nội dung chi tiết đang được các phóng viên tiếp tục cập nhật...</p>`;
-
-  // Lưu trữ bản gốc để có thể hoàn nguyên tức thì khi chuyển về tiếng Việt
-  currentOriginalContent = {
-    title: article.title || '',
-    sapo: article.sapo || '',
-    content: defaultContent
-  };
-
-  document.getElementById('modal-cat-tag').textContent = article.category || 'Tin Tiêu Điểm';
-  document.getElementById('modal-title').textContent = article.title;
-  document.getElementById('modal-sapo').textContent = article.sapo || '';
-  document.getElementById('modal-author').textContent = article.author?.name || 'Ban Biên Tập VNews';
-  document.getElementById('modal-date').textContent = article.publishedAt || 'Hôm nay';
-  document.getElementById('modal-read-time').textContent = article.readTime || '4 phút đọc';
-
-  const modalImg = document.getElementById('modal-image');
-
-  if (modalImg && article.image) {
-    modalImg.src = imageUrl(article.image);
-    modalImg.style.display = 'block';
-  } else if (modalImg) {
-    modalImg.style.display = 'none';
-  }
-
-  const modalCaption = document.getElementById('modal-caption');
-
-  if (modalCaption) {
-    modalCaption.textContent = article.imageCaption || article.title;
-  }
-
-  const modalBody = document.getElementById('modal-body-content');
-
-  if (modalBody) {
-    modalBody.innerHTML = safeHtml(article.content) || `
-      <p>${article.sapo}</p>
-      <p>Nội dung chi tiết đang được các phóng viên chiến trường tiếp tục cập nhật theo diễn biến mới nhất của sự kiện...</p>
-    `;
-    modalBody.innerHTML = defaultContent;
-  }
 
   // Hiển thị bình luận.
   const commentsList = document.getElementById('modal-comments-list');
@@ -1105,118 +1090,183 @@ function openReaderModal(article) {
     }
   }
 
-  // Mở modal.
-  modal.classList.add('active');
-  document.body.style.overflow = 'hidden';
+  //bài RSS chưa có toàn văn (và chưa có trong cache) => gọi /api/article
+  const opened = store.getState().reader.article;
+  if (opened.link && !opened.content) loadFullArticle(opened);
+}
 
-  if (article.link && !article.content) {
-    const modalBody = document.getElementById('modal-body-content');
-    if (modalBody) modalBody.innerHTML = '<p>Đang tải toàn văn bài viết...</p>';
-    loadFullArticle(article);
+//mở / đóng cửa sổ đọc bài
+function renderReaderVisibility(isOpen) {
+  const modal = document.getElementById('reader-modal');
+  if (modal) modal.classList.toggle('active', isOpen);
+  document.body.style.overflow = isOpen ? 'hidden' : '';
+
+  //đóng cửa sổ => dừng giọng đọc AI
+  if (!isOpen && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+}
+
+//bật / tắt chế độ đọc tập trung
+function renderFocusMode(focusMode) {
+  const readerCard = document.querySelector('#reader-modal .reader-modal-card');
+  const focusBtn = document.getElementById('focus-mode-btn');
+  if (readerCard) readerCard.classList.toggle('focus-mode', focusMode);
+  if (focusBtn) {
+    focusBtn.innerHTML = focusMode
+      ? '<i class="fa-solid fa-xmark"></i><span>Thoát chế độ tập trung</span>'
+      : '<i class="fa-solid fa-book-open"></i><span>Chế độ đọc tập trung</span>';
+  }
+}
+
+//nội dung gốc tiếng Việt của bài (chưa có toàn văn => dùng sapo)
+function getReaderOriginalContent(article) {
+  return article.content ||
+    `<p>${escapeHtml(article.sapo || '')}</p><p>Nội dung chi tiết đang được các phóng viên tiếp tục cập nhật...</p>`;
+}
+
+//vẽ tiêu đề, thông tin, ảnh, nội dung theo store.reader
+function renderReaderContent(reader) {
+  const { article, contentStatus, lang, translateStatus, translated } = reader;
+  if (!article) return;
+
+  //đã dịch xong => hiện bản dịch, còn lại => hiện bản gốc
+  const showTranslated = lang !== 'vi' && translateStatus === 'success' && translated;
+
+  const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  setText('modal-cat-tag', article.category || 'Tin Tiêu Điểm');
+  setText('modal-title', showTranslated ? translated.title : article.title || '');
+  setText('modal-sapo', showTranslated ? translated.sapo : article.sapo || '');
+  setText('modal-author', article.author?.name || 'Ban Biên Tập VNews');
+  setText('modal-date', article.publishedAt || 'Hôm nay');
+  setText('modal-read-time', article.readTime || '4 phút đọc');
+  setText('modal-caption', article.imageCaption || article.title || '');
+
+  //có ảnh thì hiện, không có thì ẩn
+  const modalImg = document.getElementById('modal-image');
+  if (modalImg && article.image) {
+    const src = imageUrl(article.image);
+    if (modalImg.getAttribute('src') !== src) modalImg.src = src;
+    modalImg.style.display = 'block';
+  } else if (modalImg) {
+    modalImg.style.display = 'none';
+  }
+
+  const modalBody = document.getElementById('modal-body-content');
+  if (modalBody) {
+    if (showTranslated) {
+      //bản dịch: các đoạn đã escape + dòng ghi chú dịch tự động
+      modalBody.innerHTML = translated.paragraphs.map(text => `<p>${escapeHtml(text)}</p>`).join('') +
+        `<div class="translation-indicator"><i class="fa-solid fa-circle-check"></i> Bài viết đã được dịch tự động bởi VNEWS AI Translation</div>`;
+    } else if (contentStatus === 'loading') {
+      modalBody.innerHTML = '<p>Đang tải toàn văn bài viết...</p>';
+    } else if (contentStatus === 'error' && !article.content) {
+      //tải toàn văn lỗi => hiện sapo + nút tải lại + link bài gốc
+      const link = /^https?:/i.test(article.link || '') ? article.link : '';
+      modalBody.innerHTML = `
+        <p>${escapeHtml(article.sapo || '')}</p>
+        <div class="reader-content-error">
+          <p><i class="fa-solid fa-triangle-exclamation"></i> Không tải được toàn văn bài viết.</p>
+          <div class="reader-content-error-actions">
+            <button type="button" class="reader-retry-btn" data-reader-retry="content">
+              <i class="fa-solid fa-rotate-right"></i> Tải lại
+            </button>
+            ${link ? `<a href="${escapeAttribute(link)}" target="_blank" rel="noopener noreferrer">Đọc trên báo gốc <i class="fa-solid fa-arrow-up-right-from-square"></i></a>` : ''}
+          </div>
+        </div>
+      `;
+    } else {
+      //nội dung bài luôn đi qua safeHtml (DOMPurify)
+      modalBody.innerHTML = safeHtml(getReaderOriginalContent(article));
+    }
+  }
+
+  //ô chọn ngôn ngữ: đúng ngôn ngữ đang chọn, khóa lại khi đang dịch hoặc đang tải toàn văn
+  const translateSelect = document.getElementById('modal-translate-select');
+  if (translateSelect) {
+    translateSelect.value = lang;
+    translateSelect.disabled = translateStatus === 'loading' || contentStatus === 'loading';
+  }
+}
+
+//dòng báo phía trên tiêu đề: đang dịch / dịch lỗi
+function renderReaderStatus(reader) {
+  const statusEl = document.getElementById('reader-status');
+  if (!statusEl) return;
+  const langName = LANG_NAMES[reader.lang] || reader.lang;
+
+  if (reader.translateStatus === 'loading') {
+    statusEl.className = 'reader-status is-loading';
+    statusEl.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang dịch sang ${escapeHtml(langName)}...`;
+    statusEl.hidden = false;
+  } else if (reader.translateStatus === 'error') {
+    statusEl.className = 'reader-status is-error';
+    statusEl.innerHTML = `
+      <span><i class="fa-solid fa-triangle-exclamation"></i> Không dịch được bài viết sang ${escapeHtml(langName)}.</span>
+      <button type="button" class="reader-retry-btn" data-reader-retry="translate">
+        <i class="fa-solid fa-rotate-right"></i> Thử lại
+      </button>
+    `;
+    statusEl.hidden = false;
+  } else {
+    statusEl.hidden = true;
+    statusEl.innerHTML = '';
   }
 }
 
 async function loadFullArticle(article) {
+  store.dispatch(actions.requestArticleContent(article.id));
   try {
     const response = await fetch(`/api/article?url=${encodeURIComponent(article.link)}`);
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || 'Không thể lấy toàn văn');
-    Object.assign(article, result.article);
-    if (currentArticleData !== article) return;
-
-    // Cập nhật lại bản gốc sau khi tải được bài đầy đủ
-    currentOriginalContent = {
-      title: article.title,
-      sapo: article.sapo || '',
-      content: article.content || '<p>Bài viết chưa có nội dung toàn văn.</p>'
-    };
-
-    const modalTitle = document.getElementById('modal-title');
-    const modalSapo = document.getElementById('modal-sapo');
-    const modalBody = document.getElementById('modal-body-content');
-    const modalImg = document.getElementById('modal-image');
-    if (modalTitle) modalTitle.textContent = article.title;
-    if (modalSapo) modalSapo.textContent = article.sapo || '';
-    if (modalBody) modalBody.innerHTML = article.content ? safeHtml(article.content) : '<p>Bài viết chưa có nội dung toàn văn.</p>';
-    if (modalImg && article.image) {
-      modalImg.src = imageUrl(article.image);
-      modalImg.style.display = 'block';
-    }
-    showToast('Đã tải toàn văn bài viết');
+    //không sửa trực tiếp object tin RSS nữa, toàn văn được lưu trong store.reader
+    store.dispatch(actions.receiveArticleContent(article.id, result.article));
   } catch (error) {
     console.error('Article crawling failed:', error);
-    showToast('Không thể tải toàn văn, đang hiển thị phần tóm tắt');
+    store.dispatch(actions.failArticleContent(article.id, error.message));
   }
 }
 
+//dịch 1 đoạn chữ, lỗi thì báo lỗi ra ngoài để hiện nút 'Thử lại'
 async function translateText(text, targetLang) {
   if (!text || !text.trim() || targetLang === 'vi') return text;
-  try {
-    const res = await fetch(`/api/translate?text=${encodeURIComponent(text)}&to=${encodeURIComponent(targetLang)}&from=vi`);
-    const json = await res.json();
-    if (json.ok && json.translatedText) return json.translatedText;
-  } catch (err) {
-    console.warn('Translate error:', err);
-  }
-  return text;
+  const res = await fetch(`/api/translate?text=${encodeURIComponent(text)}&to=${encodeURIComponent(targetLang)}&from=vi`);
+  const json = await res.json();
+  if (!res.ok || !json.ok) throw new Error(json.error || 'Không dịch được');
+  return json.translatedText || text;
 }
 
 async function translateModalArticle(targetLang) {
-  if (!currentOriginalContent) return;
-  currentModalLang = targetLang;
+  const { article } = store.getState().reader;
+  if (!article) return;
 
-  const titleEl = document.getElementById('modal-title');
-  const sapoEl = document.getElementById('modal-sapo');
-  const bodyEl = document.getElementById('modal-body-content');
-
-  // Khôi phục bản gốc tiếng Việt
-  if (targetLang === 'vi') {
-    if (titleEl) titleEl.textContent = currentOriginalContent.title;
-    if (sapoEl) sapoEl.textContent = currentOriginalContent.sapo;
-    if (bodyEl) bodyEl.innerHTML = safeHtml(currentOriginalContent.content);
-    showToast('Đã chuyển về bản tin tiếng Việt gốc');
-    return;
-  }
-
-  showToast('Đang dịch bài viết sang ngôn ngữ mới...');
+  //đổi ngôn ngữ trong store, tiếng Việt thì dừng ở đây (tự hiện lại bản gốc)
+  store.dispatch(actions.changeReaderLang(targetLang));
+  if (targetLang === 'vi') return;
 
   try {
-    // Dịch tiêu đề
-    const translatedTitlePromise = translateText(currentOriginalContent.title, targetLang);
+    //lấy các đoạn văn bằng DOMParser: không chạy script / onerror trong nội dung bài
+    const doc = new DOMParser().parseFromString(getReaderOriginalContent(article), 'text/html');
+    const paragraphs = Array.from(doc.querySelectorAll('p'))
+      .map(p => p.textContent.trim())
+      .filter(Boolean)
+      //giới hạn dịch tối đa 5 đoạn đầu tiên để bảo đảm tốc độ và quota API
+      .slice(0, 5);
 
-    // Dịch sapo
-    const translatedSapoPromise = currentOriginalContent.sapo ? translateText(currentOriginalContent.sapo, targetLang) : Promise.resolve('');
-
-    // Dịch các đoạn văn bản trong phần thân bài
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = currentOriginalContent.content;
-    const paragraphs = Array.from(tempDiv.querySelectorAll('p')).filter(p => p.textContent.trim().length > 0);
-
-    // Giới hạn dịch tối đa 5 đoạn đầu tiên để bảo đảm tốc độ và quota API
-    const paragraphsToTranslate = paragraphs.slice(0, 5);
-    const translatedParagraphsPromises = paragraphsToTranslate.map(p => translateText(p.textContent.trim(), targetLang));
-
-    const [transTitle, transSapo, ...transParas] = await Promise.all([
-      translatedTitlePromise,
-      translatedSapoPromise,
-      ...translatedParagraphsPromises
+    //dịch tiêu đề, sapo và các đoạn cùng lúc
+    const [title, sapo, ...translatedParagraphs] = await Promise.all([
+      translateText(article.title || '', targetLang),
+      translateText(article.sapo || '', targetLang),
+      ...paragraphs.map(text => translateText(text, targetLang))
     ]);
 
-    // Kiểm tra nếu người dùng chưa đổi ngôn ngữ khác trong khi chờ
-    if (currentModalLang !== targetLang) return;
-
-    if (titleEl) titleEl.textContent = transTitle;
-    if (sapoEl) sapoEl.textContent = transSapo;
-
-    if (bodyEl && transParas.length > 0) {
-      bodyEl.innerHTML = transParas.map(text => `<p>${escapeHtml(text)}</p>`).join('') + 
-        `<div class="translation-indicator"><i class="fa-solid fa-circle-check"></i> Bài viết đã được dịch tự động bởi VNEWS AI Translation</div>`;
-    }
-
-    showToast('Bản dịch đã sẵn sàng!');
+    //reducer tự bỏ qua nếu người dùng đã đổi bài / đổi ngôn ngữ trong lúc chờ
+    store.dispatch(actions.receiveTranslation(article.id, targetLang, { title, sapo, paragraphs: translatedParagraphs }));
   } catch (error) {
     console.error('Translation failed:', error);
-    showToast('Không thể hoàn tất dịch thuật, vui lòng thử lại');
+    store.dispatch(actions.failTranslation(article.id, targetLang, error.message));
   }
 }
 
@@ -1254,30 +1304,8 @@ function openReaderModalById(id) {
 }
 
 function closeReaderModal() {
-  const modal = document.getElementById('reader-modal');
-  if (!modal) return;
-
-  modal.classList.remove('active');
-
-  const readerCard = modal.querySelector('.reader-modal-card');
-
-  if (readerCard) {
-    readerCard.classList.remove('focus-mode');
-  }
-
-  const focusBtn = document.getElementById('focus-mode-btn');
-
-  if (focusBtn) {
-    focusBtn.innerHTML = `
-      <i class="fa-solid fa-book-open"></i>
-      <span>Chế độ đọc tập trung</span>
-    `;
-  }
-
-  document.body.style.overflow = '';
-  if ('speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
-  }
+  //ẩn cửa sổ, tắt chế độ tập trung, dừng giọng đọc => do renderReaderVisibility / renderFocusMode làm
+  store.dispatch(actions.closeReader());
 }
 
 // Quick modal TTS trigger với hỗ trợ đa ngôn ngữ
@@ -1293,7 +1321,7 @@ function playModalTTS() {
   const sapo = document.getElementById('modal-sapo').textContent;
 
   const utterance = new SpeechSynthesisUtterance(`${title}. ${sapo}`);
-  utterance.lang = LANG_TTS_MAP[currentModalLang] || 'vi-VN';
+  utterance.lang = LANG_TTS_MAP[store.getState().reader.lang] || 'vi-VN';
   utterance.rate = 1.0;
 
   window.speechSynthesis.speak(utterance);
@@ -1675,12 +1703,15 @@ function updateOfflineButtonState(articleId) {
 }
 
 function saveArticleOffline() {
-  if (!currentArticleData) {
+  //bài đang mở lấy từ store
+  const currentArticle = store.getState().reader.article;
+
+  if (!currentArticle) {
     showToast('Chưa có bài viết được chọn');
     return;
   }
 
-  const articleId = currentArticleData.id;
+  const articleId = currentArticle.id;
 
   if (selectors.isOffline(store.getState(), articleId)) {
     store.dispatch(actions.removeOffline(articleId));
@@ -1691,14 +1722,14 @@ function saveArticleOffline() {
   //thu thập nội dung đầy đủ hiện tại
   const offlineItem = {
     id: articleId,
-    title: document.getElementById('modal-title')?.textContent || currentArticleData.title,
-    sapo: document.getElementById('modal-sapo')?.textContent || currentArticleData.sapo,
-    content: document.getElementById('modal-body-content')?.innerHTML || currentArticleData.content,
-    category: document.getElementById('modal-cat-tag')?.textContent || currentArticleData.category,
-    image: currentArticleData.image || '',
-    publishedAt: document.getElementById('modal-date')?.textContent || currentArticleData.publishedAt,
-    readTime: document.getElementById('modal-read-time')?.textContent || currentArticleData.readTime,
-    author: { name: document.getElementById('modal-author')?.textContent || currentArticleData.author?.name },
+    title: document.getElementById('modal-title')?.textContent || currentArticle.title,
+    sapo: document.getElementById('modal-sapo')?.textContent || currentArticle.sapo,
+    content: document.getElementById('modal-body-content')?.innerHTML || currentArticle.content,
+    category: document.getElementById('modal-cat-tag')?.textContent || currentArticle.category,
+    image: currentArticle.image || '',
+    publishedAt: document.getElementById('modal-date')?.textContent || currentArticle.publishedAt,
+    readTime: document.getElementById('modal-read-time')?.textContent || currentArticle.readTime,
+    author: { name: document.getElementById('modal-author')?.textContent || currentArticle.author?.name },
     savedOfflineAt: new Date().toISOString()
   };
 
@@ -1708,7 +1739,10 @@ function saveArticleOffline() {
 }
 
 function exportArticleToPDF() {
-  if (!currentArticleData) {
+  //bài đang mở lấy từ store
+  const currentArticle = store.getState().reader.article;
+
+  if (!currentArticle) {
     showToast('Không có bài viết nào đang mở');
     return;
   }

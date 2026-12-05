@@ -3117,3 +3117,84 @@ img {
 .search-suggest-badge.is-read {
   color: var(--text-muted);
 }
+
+/* ==========================================================================
+   Cửa sổ đọc bài: dòng báo đang dịch / dịch lỗi, lỗi tải toàn văn
+   ========================================================================== */
+.reader-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+/* .reader-status có display:flex nên phải ghi rõ để thuộc tính hidden có tác dụng */
+.reader-status[hidden] {
+  display: none;
+}
+
+.reader-status.is-error,
+.reader-content-error {
+  border-color: var(--accent-crimson);
+  color: var(--accent-crimson);
+}
+
+.reader-content-error {
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--accent-crimson);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  font-size: 0.875rem;
+}
+
+.reader-content-error p {
+  margin: 0 0 0.6rem;
+  font-weight: 600;
+}
+
+.reader-content-error-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.reader-content-error-actions a {
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.reader-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #fff;
+  background: var(--accent-crimson);
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.reader-retry-btn:hover {
+  opacity: 0.9;
+}
+
+/* ô chọn ngôn ngữ bị khóa trong lúc đang dịch / đang tải toàn văn */
+.translate-select:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
