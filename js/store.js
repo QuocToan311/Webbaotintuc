@@ -1,5 +1,5 @@
 /* ==========================================================================
-   VNEWS 24H - Redux Store (Bookmarks & Offline & Thời tiết & Cài đặt & RSS & Tìm kiếm & Lịch sử đọc & Cửa sổ đọc bài)
+   VNEWS 24H - Redux Store (Bookmarks & Offline & Thời tiết & Cài đặt & RSS & Tìm kiếm & Lịch sử đọc & Cửa sổ đọc bài & Báo Nói)
    ========================================================================== */
 
 // ---- Action types ----
@@ -34,7 +34,9 @@ const ActionTypes = {
   READER_CONTENT_FAILED: 'reader/contentFailed',
   READER_LANG_CHANGED: 'reader/langChanged',
   READER_TRANSLATE_RECEIVED: 'reader/translateReceived',
-  READER_TRANSLATE_FAILED: 'reader/translateFailed'
+  READER_TRANSLATE_FAILED: 'reader/translateFailed',
+  AUDIO_TRACK_STARTED: 'audio/trackStarted',
+  AUDIO_PAUSED: 'audio/paused'
 };
 
 // ---- Action creators ----
@@ -111,7 +113,12 @@ const actions = {
   //dịch xong, payload = { id, lang, translated: { title, sapo, paragraphs } }
   receiveTranslation: (id, lang, translated) => ({ type: ActionTypes.READER_TRANSLATE_RECEIVED, payload: { id, lang, translated } }),
   //dịch lỗi, payload = { id, lang, message }
-  failTranslation: (id, lang, message) => ({ type: ActionTypes.READER_TRANSLATE_FAILED, payload: { id, lang, message } })
+  failTranslation: (id, lang, message) => ({ type: ActionTypes.READER_TRANSLATE_FAILED, payload: { id, lang, message } }),
+  //bắt đầu đọc 1 bài trong danh sách phát Báo Nói, payload = { track, startedAt }
+  //giờ bắt đầu lấy ở đây để reducer vẫn là hàm thuần, đồng hồ 00:12 tự tính từ giờ này
+  startAudioTrack: track => ({ type: ActionTypes.AUDIO_TRACK_STARTED, payload: { track, startedAt: Date.now() } }),
+  //bấm tạm dừng hoặc giọng đọc bị lỗi
+  pauseAudio: () => ({ type: ActionTypes.AUDIO_PAUSED })
 };
 
 // ---- Đọc/ghi localStorage an toàn ----
@@ -437,6 +444,82 @@ function readerReducer(state = initialReaderState, action) {
   }
 }
 
+//Báo Nói: chỉ lưu bài đang đọc chứ không lưu cả danh sách
+//danh sách phát được tính từ tin RSS bằng selectAudioPlaylist
+//=> RSS làm mới thì vẫn bám đúng bài đang đọc theo id
+const initialAudioState = {
+  track: null,      //bài đang đọc / vừa đọc { id, title, sapo, category, source }, null = chưa bấm phát
+  isPlaying: false,
+  startedAt: null   //lúc bắt đầu đọc bài hiện tại (ms), dùng để hiện đồng hồ
+};
+
+function audioReducer(state = initialAudioState, action) {
+  switch (action.type) {
+    case ActionTypes.AUDIO_TRACK_STARTED:
+      return { track: action.payload.track, isPlaying: true, startedAt: action.payload.startedAt };
+    case ActionTypes.AUDIO_PAUSED:
+      //giữ lại bài vừa đọc để bấm phát tiếp đúng bài đó
+      return state.isPlaying ? { ...state, isPlaying: false, startedAt: null } : state;
+    default:
+      return state;
+  }
+}
+
+//số tin RSS tối đa đưa vào danh sách phát (giữ như cũ)
+const AUDIO_MAX_RSS_TRACKS = 15;
+
+//đổi 1 bài thành 1 bài trong danh sách phát
+function toAudioTrack(item, defaultCategory, defaultSource) {
+  return {
+    id: item.id,
+    title: item.title,
+    sapo: item.sapo || item.description || '',
+    category: item.category || defaultCategory,
+    source: item.source || defaultSource
+  };
+}
+
+//nhớ kết quả lần trước: rss.items không đổi => trả lại đúng mảng cũ, khỏi vẽ lại danh sách
+let lastAudioItems = null;
+let lastAudioPlaylist = [];
+
+//danh sách phát = 15 tin RSS mới nhất + tin tiêu điểm trong NEWS_DATA (bỏ bài trùng id)
+function selectAudioPlaylist(state) {
+  const items = state.rss.items;
+  if (items === lastAudioItems) return lastAudioPlaylist;
+
+  const playlist = items
+    .slice(0, AUDIO_MAX_RSS_TRACKS)
+    .filter(item => item && item.id && item.title)
+    .map(item => toAudioTrack(item, 'Tin Tức', 'VNEWS'));
+
+  //NEWS_DATA nằm trong data.js (tải sau store.js) nên phải kiểm tra trước khi dùng
+  if (typeof NEWS_DATA !== 'undefined') {
+    [
+      NEWS_DATA.mainHero,
+      NEWS_DATA.eMagazine,
+      ...(NEWS_DATA.subHeroes || []),
+      ...(NEWS_DATA.businessNews || [])
+    ].forEach(item => {
+      if (item && item.id && item.title && !playlist.some(track => track.id === item.id)) {
+        //tin mẫu luôn ghi nguồn là Biên Tập VNEWS (giữ như cũ)
+        playlist.push({ ...toAudioTrack(item, 'Tiêu Điểm', 'Biên Tập VNEWS'), source: 'Biên Tập VNEWS' });
+      }
+    });
+  }
+
+  lastAudioItems = items;
+  lastAudioPlaylist = playlist;
+  return playlist;
+}
+
+//vị trí bài đang đọc trong danh sách phát, -1 = chưa phát hoặc bài đó đã trôi khỏi RSS
+function selectAudioIndex(state) {
+  const { track } = state.audio;
+  if (!track) return -1;
+  return selectAudioPlaylist(state).findIndex(item => item.id === track.id);
+}
+
 //bỏ dấu tiếng Việt + viết thường, vd 'Bóng Đá' => 'bong da'
 //giữ nguyên độ dài chuỗi (mỗi ký tự => đúng 1 ký tự) để tô đậm đúng vị trí trong tiêu đề gốc
 //NFC trước để chữ có dấu gõ kiểu tổ hợp (e + dấu) gộp lại thành 1 ký tự
@@ -505,7 +588,8 @@ const store = Redux.createStore(
     rss: rssReducer,
     search: searchReducer,
     history: historyReducer,
-    reader: readerReducer
+    reader: readerReducer,
+    audio: audioReducer
   }),
   window.__REDUX_DEVTOOLS_EXTENSION__ && window.__REDUX_DEVTOOLS_EXTENSION__()
 );

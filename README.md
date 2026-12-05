@@ -53,7 +53,8 @@ Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ �
 
 ### 5. Nghe Tin Tức Tự Động & Báo Nói AI (Audio Playlist)
 * **Danh Sách Phát Tự Động:** Gom tối đa 15 tin mới nhất từ luồng RSS thành danh sách phát, đọc xong bài này tự chuyển sang bài tiếp theo.
-* Hết danh sách thì tự làm mới RSS và phát lại từ bài mới nhất.
+* Hết danh sách thì tự làm mới RSS ngầm (không hiện khung tải, giữ số tin đã "Xem thêm") và phát lại từ bài mới nhất.
+* RSS tự làm mới trong lúc đang nghe thì vẫn **bám đúng bài đang đọc**, không bị nhảy sang bài khác.
 * Xem danh sách phát, bấm vào bài bất kỳ để nghe ngay, đồng hồ đếm thời gian và visualizer sóng âm động (CSS Sound Wave).
 * **Nghe AI Đọc** trong cửa sổ đọc bài: đọc to toàn bộ nội dung vừa crawl bằng giọng tiếng Việt qua Web Speech API.
 
@@ -96,6 +97,7 @@ Toàn bộ trạng thái dùng chung của trang nằm trong một store duy nh�
 | `search` | Từ khóa tìm kiếm, bài đang chọn bằng phím | ❌ |
 | `history` | 30 bài đọc gần nhất (không lưu toàn văn) | ✅ `vnews-read-history` |
 | `reader` | Bài đang mở, trạng thái tải toàn văn, ngôn ngữ & bản dịch, chế độ tập trung | ❌ |
+| `audio` | Bài Báo Nói đang đọc, đang phát / dừng, giờ bắt đầu đọc (danh sách phát tính từ `rss.items`) | ❌ |
 
 **Cách hoạt động:**
 * Muốn thay đổi dữ liệu thì `store.dispatch(actions.xxx())`, không sửa biến trực tiếp.

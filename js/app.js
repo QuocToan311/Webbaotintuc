@@ -101,10 +101,7 @@ async function loadRssFeed(forceRefresh, isBackground = false) {
     store.dispatch(actions.receiveRss(items, isBackground));
 
     NEWS_DATA.breakingNews = items.slice(0, 8).map(item => item.title);
-    // Đồng bộ lại danh sách phát với toàn bộ các tin tức mới tải về
-    if (typeof refreshAudioPlaylist === 'function') {
-      refreshAudioPlaylist();
-    }
+    //danh sách phát Báo Nói tự cập nhật theo rss.items (subscribe trong initAudioPlayer)
     if (!isBackground) showToast(`Đã cập nhật ${items.length} tin từ ${result.source}`);
   } catch (error) {
     //request bị hủy vì đã có request mới => bỏ qua
@@ -630,66 +627,11 @@ function renderHistoryList() {
 /* ==========================================================================
    5. Continuous Audio News Playlist (Phát Danh Sách Tin Tức Tự Động)
    ========================================================================== */
-let audioPlaylist = [];
-let currentTrackIndex = 0;
-let isPlaylistPlaying = false;
-let trackSeconds = 0;
-let trackTimerInterval = null;
-
-function buildAudioPlaylist() {
-  const playlist = [];
-
-  // 1. Thu thập tối đa 15-20 tin mới nhất từ RSS hiện tại
-  const rssArticles = store.getState().rss.items;
-  if (rssArticles && rssArticles.length > 0) {
-    rssArticles.slice(0, 15).forEach((item, idx) => {
-      if (item && item.title) {
-        playlist.push({
-          id: item.id || `rss-track-${idx}`,
-          title: item.title,
-          sapo: item.sapo || item.description || '',
-          category: item.category || 'Tin Tức',
-          source: item.source || 'VNEWS'
-        });
-      }
-    });
-  }
-
-  // 2. Bổ sung thêm tin tiêu điểm từ NEWS_DATA nếu danh sách còn ít
-  if (typeof NEWS_DATA !== 'undefined') {
-    const allMock = [
-      NEWS_DATA.mainHero,
-      NEWS_DATA.eMagazine,
-      ...(NEWS_DATA.subHeroes || []),
-      ...(NEWS_DATA.businessNews || [])
-    ].filter(Boolean);
-
-    allMock.forEach(item => {
-      if (item && item.title && !playlist.some(p => p.id === item.id)) {
-        playlist.push({
-          id: item.id,
-          title: item.title,
-          sapo: item.sapo || '',
-          category: item.category || 'Tiêu Điểm',
-          source: 'Biên Tập VNEWS'
-        });
-      }
-    });
-  }
-
-  return playlist;
-}
-
-function refreshAudioPlaylist() {
-  const wasPlaying = isPlaylistPlaying;
-  audioPlaylist = buildAudioPlaylist();
-  // Giữ nguyên track hiện tại nếu hợp lệ
-  if (currentTrackIndex >= audioPlaylist.length) {
-    currentTrackIndex = 0;
-  }
-  updateAudioPlayerUI();
-  renderPlaylistDropdown();
-}
+//bài đang đọc, đang phát hay dừng nằm trong store.getState().audio
+//danh sách phát lấy bằng selectAudioPlaylist(store.getState())
+//2 biến dưới đây không phải dữ liệu nên để ngoài store (giống AbortController của RSS)
+let audioTimerInterval = null; //đồng hồ 00:12, chỉ chạy khi đang phát
+let audioSpeechToken = 0;      //tăng mỗi lần đọc bài mới / dừng => bỏ qua sự kiện onend, onerror của bài cũ
 
 function initAudioPlayer() {
   const playBtn = document.getElementById('audio-play-toggle');
@@ -697,10 +639,24 @@ function initAudioPlayer() {
   const nextBtn = document.getElementById('audio-next-btn');
   const drawerToggle = document.getElementById('playlist-drawer-toggle');
   const dropdown = document.getElementById('playlist-dropdown');
+  const container = document.getElementById('playlist-items-container');
 
-  audioPlaylist = buildAudioPlaylist();
-  updateAudioPlayerUI();
-  renderPlaylistDropdown();
+  //vẽ lần đầu (chưa có tin RSS thì hiện tin mẫu)
+  renderAudioPlayer();
+
+  //vẽ lại khi bài đang đọc / trạng thái phát / tin RSS thay đổi
+  let prevAudio = store.getState().audio;
+  let prevItems = store.getState().rss.items;
+  store.subscribe(() => {
+    const state = store.getState();
+    if (state.audio !== prevAudio || state.rss.items !== prevItems) renderAudioPlayer();
+    //bắt đầu / dừng / sang bài mới => chạy lại đồng hồ
+    if (state.audio.isPlaying !== prevAudio.isPlaying || state.audio.startedAt !== prevAudio.startedAt) {
+      updateAudioTimer();
+    }
+    prevAudio = state.audio;
+    prevItems = state.rss.items;
+  });
 
   if (playBtn) {
     playBtn.addEventListener('click', toggleAudioPlay);
@@ -714,6 +670,16 @@ function initAudioPlayer() {
     nextBtn.addEventListener('click', playNextTrack);
   }
 
+  //bấm 1 bài trong danh sách => phát bài đó (thay cho onclick viết trong HTML)
+  if (container) {
+    container.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-track-id]');
+      if (!row) return;
+      const playlist = selectAudioPlaylist(store.getState());
+      playTrackAt(playlist.findIndex(track => track.id === row.dataset.trackId));
+    });
+  }
+
   if (drawerToggle && dropdown) {
     drawerToggle.addEventListener('click', () => {
       const isOpen = dropdown.classList.toggle('open');
@@ -722,157 +688,171 @@ function initAudioPlayer() {
   }
 }
 
-function updateAudioPlayerUI() {
-  if (!audioPlaylist || audioPlaylist.length === 0) {
-    audioPlaylist = buildAudioPlaylist();
-  }
-  const track = audioPlaylist[currentTrackIndex];
-  if (!track) return;
+//vẽ thanh Báo Nói và danh sách phát theo store
+function renderAudioPlayer() {
+  const state = store.getState();
+  const { track, isPlaying } = state.audio;
+  const playlist = selectAudioPlaylist(state);
+  const index = selectAudioIndex(state);
+
+  //chưa bấm phát => hiện tin 1, đang đọc bài đã trôi khỏi RSS => vẫn hiện bài đang đọc
+  const shownTrack = track || playlist[0];
+  if (!shownTrack) return;
 
   const titleEl = document.getElementById('audio-track-title');
   const subEl = document.getElementById('audio-track-sub');
   const badgeEl = document.getElementById('playlist-badge');
+  const barEl = document.getElementById('audio-highlight-bar');
+  const playIcon = document.getElementById('audio-play-icon');
 
-  if (titleEl) titleEl.textContent = track.title;
-  if (subEl) subEl.textContent = `${track.category} • ${track.source} • Tự động chuyển bài tiếp theo`;
-  if (badgeEl) badgeEl.textContent = `Tin ${currentTrackIndex + 1} / ${audioPlaylist.length}`;
+  if (titleEl) titleEl.textContent = shownTrack.title;
+  if (subEl) subEl.textContent = `${shownTrack.category} • ${shownTrack.source} • Tự động chuyển bài tiếp theo`;
+  if (badgeEl) {
+    badgeEl.textContent = !track || index >= 0
+      ? `Tin ${Math.max(index, 0) + 1} / ${playlist.length}`
+      : `Tin cũ • ${playlist.length} tin mới`;
+  }
+  if (barEl) barEl.classList.toggle('audio-playing', isPlaying);
+  if (playIcon) playIcon.className = isPlaying ? 'fa-solid fa-pause' : 'fa-solid fa-play';
 
-  renderPlaylistDropdown();
+  renderPlaylistDropdown(playlist, track ? index : 0);
 }
 
-function renderPlaylistDropdown() {
+function renderPlaylistDropdown(playlist, activeIndex) {
   const container = document.getElementById('playlist-items-container');
-  if (!container || !audioPlaylist || audioPlaylist.length === 0) return;
+  if (!container || playlist.length === 0) return;
 
-  container.innerHTML = audioPlaylist.map((item, idx) => `
-    <div class="playlist-track-row ${idx === currentTrackIndex ? 'active' : ''}" onclick="selectTrackAndPlay(${idx})">
+  //tiêu đề lấy từ RSS => phải escape
+  container.innerHTML = playlist.map((item, idx) => `
+    <div class="playlist-track-row ${idx === activeIndex ? 'active' : ''}" data-track-id="${escapeAttribute(item.id)}">
       <div class="playlist-track-left">
-        <span class="playlist-track-idx">0${idx + 1}</span>
-        <span class="playlist-track-name">${item.title}</span>
+        <span class="playlist-track-idx">${String(idx + 1).padStart(2, '0')}</span>
+        <span class="playlist-track-name">${escapeHtml(item.title)}</span>
       </div>
       <i class="fa-solid fa-volume-high playlist-track-playing-icon"></i>
     </div>
   `).join('');
 }
 
-function selectTrackAndPlay(idx) {
-  if (idx < 0 || idx >= audioPlaylist.length) return;
-  currentTrackIndex = idx;
-  playCurrentTrack();
+//đồng hồ đếm giây: tính từ audio.startedAt trong store
+function updateAudioTimer() {
+  const { isPlaying, startedAt } = store.getState().audio;
+  const timeDisplay = document.getElementById('audio-time-display');
+
+  clearInterval(audioTimerInterval);
+  audioTimerInterval = null;
+
+  if (!isPlaying || !startedAt) {
+    if (timeDisplay) timeDisplay.textContent = '00:00 / 00:00';
+    return;
+  }
+
+  const renderTime = () => {
+    const seconds = Math.floor((Date.now() - startedAt) / 1000);
+    const mins = Math.floor(seconds / 60).toString().padStart(2, '0');
+    const secs = (seconds % 60).toString().padStart(2, '0');
+    if (timeDisplay) timeDisplay.textContent = `${mins}:${secs} / Auto`;
+  };
+  renderTime();
+  audioTimerInterval = setInterval(renderTime, 1000);
 }
 
 function playNextTrack() {
-  if (!audioPlaylist || audioPlaylist.length === 0) return;
-  if (currentTrackIndex < audioPlaylist.length - 1) {
-    currentTrackIndex++;
-  } else {
-    currentTrackIndex = 0; // lặp lại từ đầu
-  }
-  playCurrentTrack();
+  const playlist = selectAudioPlaylist(store.getState());
+  if (playlist.length === 0) return;
+  const index = selectAudioIndex(store.getState());
+  //hết danh sách thì quay lại tin 1, bài đang đọc đã trôi khỏi RSS cũng bắt đầu từ tin 1
+  playTrackAt(index < 0 || index >= playlist.length - 1 ? 0 : index + 1);
 }
 
 function playPrevTrack() {
-  if (!audioPlaylist || audioPlaylist.length === 0) return;
-  if (currentTrackIndex > 0) {
-    currentTrackIndex--;
-  } else {
-    currentTrackIndex = audioPlaylist.length - 1;
-  }
-  playCurrentTrack();
+  const playlist = selectAudioPlaylist(store.getState());
+  if (playlist.length === 0) return;
+  const index = selectAudioIndex(store.getState());
+  //đang ở tin 1 thì quay về bài cuối
+  playTrackAt(index > 0 ? index - 1 : playlist.length - 1);
 }
 
 function toggleAudioPlay() {
-  if (isPlaylistPlaying) {
+  const state = store.getState();
+  if (state.audio.isPlaying) {
     pauseAudio();
-  } else {
-    playCurrentTrack();
+    return;
   }
+  //phát tiếp đúng bài vừa dừng, chưa phát lần nào hoặc bài đã trôi khỏi RSS thì phát tin 1
+  playTrackAt(Math.max(selectAudioIndex(state), 0));
 }
 
-function playCurrentTrack() {
+//đọc bài ở vị trí index trong danh sách phát
+function playTrackAt(index) {
   if (!('speechSynthesis' in window)) {
     showToast('Trình duyệt không hỗ trợ phát giọng nói');
     return;
   }
 
-  if (!audioPlaylist || audioPlaylist.length === 0) {
-    audioPlaylist = buildAudioPlaylist();
-  }
-
-  const track = audioPlaylist[currentTrackIndex];
+  const playlist = selectAudioPlaylist(store.getState());
+  const track = playlist[index];
   if (!track) return;
 
+  //đổi token trước khi cancel => onend / onerror của bài cũ bị bỏ qua
+  const token = ++audioSpeechToken;
   window.speechSynthesis.cancel();
-  clearInterval(trackTimerInterval);
 
-  isPlaylistPlaying = true;
-  trackSeconds = 0;
-
-  const container = document.getElementById('audio-highlight-bar');
-  const playIcon = document.getElementById('audio-play-icon');
-  const timeDisplay = document.getElementById('audio-time-display');
-
-  if (container) container.classList.add('audio-playing');
-  if (playIcon) playIcon.className = 'fa-solid fa-pause';
-
-  updateAudioPlayerUI();
+  //báo store bài đang đọc => subscribe tự đổi tiêu đề, nút, đồng hồ
+  store.dispatch(actions.startAudioTrack(track));
 
   // Nội dung đọc: Giới thiệu tiêu đề và phần tóm tắt
-  const textToRead = `Tin số ${currentTrackIndex + 1}: ${track.title}. ${track.sapo}`;
-  const utterance = new SpeechSynthesisUtterance(textToRead);
+  const utterance = new SpeechSynthesisUtterance(`Tin số ${index + 1}: ${track.title}. ${track.sapo}`);
   utterance.lang = 'vi-VN';
   utterance.rate = 1.0;
 
-  // Khi đọc xong bài này: tự động chuyển sang bài tiếp theo và lặp lại vòng lặp
+  // Khi đọc xong bài này: tự động chuyển sang bài tiếp theo
   utterance.onend = () => {
-    if (currentTrackIndex < audioPlaylist.length - 1) {
-      currentTrackIndex++;
-      showToast(`Đang chuyển sang bài tiếp theo (${currentTrackIndex + 1}/${audioPlaylist.length})...`);
-      playCurrentTrack();
-    } else {
-      // Khi đã nghe hết danh sách: Tự động quay lại bài đầu tiên và tiếp tục phát
-      showToast('Đã hết danh sách tin, tự động phát lại từ đầu bài mới nhất...');
-      currentTrackIndex = 0;
-      // Thử làm mới RSS feed ngầm để lấy thêm tin mới
-      if (typeof loadRssFeed === 'function') {
-        loadRssFeed(true).catch(() => {});
-      }
-      setTimeout(() => {
-        playCurrentTrack();
-      }, 1000);
-    }
+    if (token !== audioSpeechToken) return;
+    handleAudioTrackEnded();
   };
 
   utterance.onerror = (e) => {
+    if (token !== audioSpeechToken) return;
     console.warn('Speech error:', e);
-    pauseAudio();
+    //chỉ ghi là đã dừng, không gọi cancel() nữa
+    //vì lỗi thường do chỗ khác vừa cancel để đọc (vd nút 'Nghe AI đọc'), cancel lại sẽ tắt luôn giọng đó
+    audioSpeechToken++;
+    store.dispatch(actions.pauseAudio());
   };
 
   window.speechSynthesis.speak(utterance);
-  showToast(`Đang phát bài ${currentTrackIndex + 1}/${audioPlaylist.length}: ${track.title.slice(0, 40)}...`);
+  showToast(`Đang phát bài ${index + 1}/${playlist.length}: ${track.title.slice(0, 40)}...`);
+}
 
-  trackTimerInterval = setInterval(() => {
-    trackSeconds++;
-    const mins = Math.floor(trackSeconds / 60).toString().padStart(2, '0');
-    const secs = (trackSeconds % 60).toString().padStart(2, '0');
-    if (timeDisplay) timeDisplay.textContent = `${mins}:${secs} / Auto`;
-  }, 1000);
+//đọc xong 1 bài
+async function handleAudioTrackEnded() {
+  const playlist = selectAudioPlaylist(store.getState());
+  const index = selectAudioIndex(store.getState());
+
+  //chưa hết danh sách => đọc bài tiếp theo (bài đã trôi khỏi RSS => tin 1)
+  if (index < playlist.length - 1) {
+    playTrackAt(index + 1);
+    return;
+  }
+
+  //hết danh sách => làm mới RSS ngầm (không hiện khung tải, giữ số tin đã Xem thêm) rồi đọc lại từ tin 1
+  showToast('Đã hết danh sách tin, tự động phát lại từ đầu bài mới nhất...');
+  const token = audioSpeechToken;
+  await loadRssFeed(false, true);
+
+  //trong lúc chờ người dùng đã bấm dừng hoặc chọn bài khác => thôi
+  if (token !== audioSpeechToken || !store.getState().audio.isPlaying) return;
+  playTrackAt(0);
 }
 
 function pauseAudio() {
-  isPlaylistPlaying = false;
-  const container = document.getElementById('audio-highlight-bar');
-  const playIcon = document.getElementById('audio-play-icon');
-  const timeDisplay = document.getElementById('audio-time-display');
-
-  if (container) container.classList.remove('audio-playing');
-  if (playIcon) playIcon.className = 'fa-solid fa-play';
-  if (timeDisplay) timeDisplay.textContent = '00:00 / 00:00';
-
-  clearInterval(trackTimerInterval);
+  //đổi token => sự kiện của bài đang đọc bị bỏ qua sau khi cancel
+  audioSpeechToken++;
   if ('speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }
+  store.dispatch(actions.pauseAudio());
 }
 
 /* ==========================================================================
