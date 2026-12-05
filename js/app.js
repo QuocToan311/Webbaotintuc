@@ -1785,6 +1785,25 @@ function initFinanceWidget() {
     });
   }
 
+  //bấm nút 'Thử lại' khi tải lỗi
+  const statusEl = document.getElementById('finance-status');
+  if (statusEl) {
+    statusEl.addEventListener('click', (e) => {
+      if (e.target.closest('[data-finance-retry]')) fetchFinanceData();
+    });
+  }
+
+  //vẽ lại khi store.finance thay đổi
+  let prevFinance = store.getState().finance;
+  store.subscribe(() => {
+    const finance = store.getState().finance;
+    if (finance === prevFinance) return;
+    //chỉ vẽ lại số liệu khi có số liệu mới
+    if (finance.data && finance.data !== prevFinance.data) renderFinanceUI(finance.data);
+    renderFinanceStatus(finance);
+    prevFinance = finance;
+  });
+
   // Tải dữ liệu ban đầu và hẹn giờ cập nhật mỗi 5 phút
   fetchFinanceData();
   setInterval(fetchFinanceData, 5 * 60 * 1000);
@@ -1807,16 +1826,52 @@ function closeFinanceModal() {
 }
 
 async function fetchFinanceData() {
+  //báo store đang tải => dòng trạng thái hiện 'Đang cập nhật...'
+  store.dispatch(actions.requestFinance());
   try {
     const res = await fetch('/api/finance');
-    if (!res.ok) throw new Error('HTTP ' + res.status);
     const result = await res.json();
-    if (result.ok && result.data) {
-      renderFinanceUI(result.data);
-    }
+    if (!res.ok || !result.ok || !result.data) throw new Error(result.error || 'HTTP ' + res.status);
+    store.dispatch(actions.receiveFinance(result.data));
   } catch (err) {
     console.warn('Finance data load failed:', err);
+    store.dispatch(actions.failFinance(err.message));
   }
+}
+
+//dòng trạng thái trong bảng chi tiết: giờ cập nhật + nhãn dữ liệu / đang tải / lỗi
+function renderFinanceStatus(finance) {
+  const statusEl = document.getElementById('finance-status');
+  if (!statusEl) return;
+  const { status, data } = finance;
+  const time = data && data.updatedAt ? escapeHtml(data.updatedAt) : '';
+
+  if (status === 'loading') {
+    statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang cập nhật...';
+  } else if (status === 'error') {
+    //lỗi => giữ số liệu cũ, báo đang hiện số liệu lúc nào
+    const shown = time ? `đang hiện số liệu lúc ${time}` : 'đang hiện số liệu mẫu có sẵn';
+    statusEl.innerHTML = `
+      <i class="fa-solid fa-triangle-exclamation"></i> Không cập nhật được, ${shown}
+      <button type="button" class="reader-retry-btn" data-finance-retry>
+        <i class="fa-solid fa-rotate-right"></i> Thử lại
+      </button>
+    `;
+  } else if (status === 'success' && data) {
+    //isRealTime = false => server không lấy được nguồn nào, đang trả số liệu mẫu
+    const label = data.isRealTime
+      ? '<span class="finance-data-label is-live">Dữ liệu trực tuyến</span>'
+      : '<span class="finance-data-label is-sample">Dữ liệu mẫu</span>';
+    statusEl.innerHTML = `<i class="fa-regular fa-clock"></i> Cập nhật lúc: <span id="finance-update-time">${time || '--:--'}</span> • ${label}`;
+  }
+  statusEl.classList.toggle('is-error', status === 'error');
+}
+
+//đổi class up / down theo status server trả về (trước đây luôn là up)
+function setFinanceTrend(el, status) {
+  if (!el) return;
+  el.classList.toggle('up', status !== 'down');
+  el.classList.toggle('down', status === 'down');
 }
 
 function renderFinanceUI(data) {
@@ -1833,9 +1888,25 @@ function renderFinanceUI(data) {
   if (valGold && data.gold_sjc) valGold.textContent = data.gold_sjc.sell;
   if (valUsd && data.usd_vnd) valUsd.textContent = data.usd_vnd.rate;
 
-  // 2. Cập nhật nội dung Popup chi tiết
-  const timeEl = document.getElementById('finance-update-time');
-  if (timeEl && data.updatedAt) timeEl.textContent = data.updatedAt;
+  //màu và mũi tên tăng / giảm trên ticker
+  const tickerVnindex = document.getElementById('ticker-vnindex');
+  if (data.vnindex) {
+    setFinanceTrend(tickerVnindex, data.vnindex.status);
+    const icon = tickerVnindex?.querySelector('i');
+    if (icon) icon.className = data.vnindex.status === 'down' ? 'fa-solid fa-arrow-trend-down' : 'fa-solid fa-arrow-trend-up';
+  }
+  if (data.gold_sjc) setFinanceTrend(document.getElementById('ticker-gold'), data.gold_sjc.status);
+  if (data.usd_vnd) setFinanceTrend(document.getElementById('ticker-usd'), data.usd_vnd.status);
+
+  // 2. Cập nhật nội dung Popup chi tiết (giờ cập nhật do renderFinanceStatus vẽ)
+  if (data.vnindex) {
+    setFinanceTrend(document.getElementById('modal-vnindex-val'), data.vnindex.status);
+    setFinanceTrend(document.getElementById('modal-vnindex-change'), data.vnindex.status);
+  }
+  if (data.vn30) {
+    setFinanceTrend(document.getElementById('modal-vn30-val'), data.vn30.status);
+    setFinanceTrend(document.getElementById('modal-vn30-change'), data.vn30.status);
+  }
 
   const modalVnindexVal = document.getElementById('modal-vnindex-val');
   const modalVnindexChange = document.getElementById('modal-vnindex-change');

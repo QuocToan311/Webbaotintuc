@@ -74,11 +74,14 @@ Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ �
 * **Thời Tiết Theo Vị Trí (Open-Meteo):** Lấy nhiệt độ và tình trạng thời tiết theo vị trí của người dùng; nếu trình duyệt không hỗ trợ hoặc người dùng từ chối định vị thì dùng mặc định TP.HCM.
 * **Chỉ Số Tài Chính, Giá Vàng & Tỷ Giá:** Thanh thị trường trên header (VN-Index, vàng SJC, USD), bấm vào để xem bảng chi tiết VN-Index, VN30, vàng SJC, vàng nhẫn, USD/VND, EUR/VND; tự cập nhật mỗi 5 phút.
   > Số liệu tài chính đã được **kết nối với nguồn giá thật (Real-time Feeds)** từ VNDirect (VN-Index, VN30), Open Exchange Rates (tỷ giá USD, EUR), Gold Spot API và hỗ trợ cổng **Webhook POST (`/api/finance/webhook`)** để các hệ thống tài chính bên ngoài tự động đẩy số liệu mới nhất.
+* Màu xanh / đỏ và mũi tên trên thanh thị trường đổi theo chỉ số **tăng hay giảm**.
+* Bảng chi tiết báo rõ **"Dữ liệu trực tuyến"** hay **"Dữ liệu mẫu"** (khi không lấy được nguồn nào); đang cập nhật thì hiện "Đang cập nhật...", lỗi thì giữ số liệu cũ, báo giờ của số liệu đang hiện và có nút **Thử lại**.
 
 ### 8. Bảo Mật & Hiệu Năng
 * **Chặn tải trang lạ (SSRF):** `/api/article` chỉ crawl bài từ 4 tên miền VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí; kiểm tra lại tên miền sau mỗi lần chuyển hướng, giới hạn tối đa 3 lần chuyển hướng và 3MB mỗi trang.
 * **Giới hạn số lần gọi (Rate Limit):** Tối đa 40 request / phút / IP cho các API crawl bài viết và dịch bài.
 * **Chống chèn mã độc (XSS):** Mọi dữ liệu lấy từ RSS đều được escape trước khi đưa vào giao diện; nội dung bài viết được lọc thêm lần nữa bằng **DOMPurify** ở trình duyệt.
+* **Bảo vệ Webhook tài chính:** `/api/finance/webhook` chỉ bật khi đặt biến môi trường `FINANCE_WEBHOOK_TOKEN`; mỗi lần gửi phải kèm header `x-webhook-token` đúng token, tối đa 16KB, server chỉ nhận đúng các trường `vnindex`, `vn30`, `gold_sjc`, `gold_ring`, `usd_vnd`, `eur_vnd`.
 * **Cache Tài Nguyên Tĩnh:** CSS, JS, hình ảnh, icon được trình duyệt giữ 1 ngày (`Cache-Control: max-age=86400`) giúp tải lại trang nhanh hơn.
 
 ---
@@ -97,6 +100,7 @@ Toàn bộ trạng thái dùng chung của trang nằm trong một store duy nh�
 | `search` | Từ khóa tìm kiếm, bài đang chọn bằng phím | ❌ |
 | `history` | 30 bài đọc gần nhất (không lưu toàn văn) | ✅ `vnews-read-history` |
 | `reader` | Bài đang mở, trạng thái tải toàn văn, ngôn ngữ & bản dịch, chế độ tập trung | ❌ |
+| `finance` | Số liệu tài chính lần gần nhất, trạng thái đang tải / lỗi | ❌ |
 | `audio` | Bài Báo Nói đang đọc, đang phát / dừng, giờ bắt đầu đọc (danh sách phát tính từ `rss.items`) | ❌ |
 
 **Cách hoạt động:**
@@ -154,6 +158,9 @@ Web_bao_tin_tuc/
   `GET http://localhost:3000/api/image?url=https://...vnecdn.net/...`
 * **Chỉ số tài chính, giá vàng & tỷ giá:**
   `GET http://localhost:3000/api/finance`
+* **Đẩy số liệu tài chính từ hệ thống ngoài (Webhook):**
+  `POST http://localhost:3000/api/finance/webhook` kèm header `x-webhook-token`
+  *(Chạy server với token: `$env:FINANCE_WEBHOOK_TOKEN="chuoi-bi-mat"; node server.js`. Số liệu webhook được ưu tiên trong 15 phút)*
 
 Server hiện dùng cache trong bộ nhớ 5 phút cho mỗi nguồn/chuyên mục. Thêm `refresh=1` vào URL `/api/rss` để bỏ qua cache. Khi mở một bài RSS, giao diện gọi `/api/article` để lấy nội dung toàn văn và loại bỏ script, style, tracking cùng các thẻ HTML không an toàn trước khi hiển thị.
 

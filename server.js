@@ -295,6 +295,54 @@ function sendJson(res, status, payload) {
 // ============================================================================
 let customWebhookFinanceData = null;
 
+//webhook chỉ bật khi đặt biến môi trường, vd: $env:FINANCE_WEBHOOK_TOKEN="chuoi-bi-mat"; node server.js
+const FINANCE_WEBHOOK_TOKEN = process.env.FINANCE_WEBHOOK_TOKEN || '';
+const WEBHOOK_MAX_BYTES = 16 * 1024;
+
+//so token bằng timingSafeEqual để không đoán được token qua thời gian phản hồi
+function isValidWebhookToken(token) {
+  if (typeof token !== 'string' || !token) return false;
+  const expected = crypto.createHash('sha256').update(FINANCE_WEBHOOK_TOKEN).digest();
+  const actual = crypto.createHash('sha256').update(token).digest();
+  return crypto.timingSafeEqual(expected, actual);
+}
+
+//các mục và trường con được phép gửi qua webhook (giống khung dữ liệu của fetchLiveFinanceData)
+const FINANCE_FIELDS = {
+  vnindex: ['value', 'change', 'percent', 'status'],
+  vn30: ['value', 'change', 'percent', 'status'],
+  gold_sjc: ['buy', 'sell', 'change', 'status', 'unit'],
+  gold_ring: ['buy', 'sell', 'change', 'status', 'unit'],
+  usd_vnd: ['rate', 'change', 'status'],
+  eur_vnd: ['rate', 'change', 'status']
+};
+
+//lọc dữ liệu webhook: chỉ nhận số hữu hạn hoặc chuỗi ngắn, status chỉ up / down
+function pickFinanceFields(payload) {
+  const result = {};
+  if (!payload || typeof payload !== 'object') return result;
+
+  Object.entries(FINANCE_FIELDS).forEach(([key, fields]) => {
+    const item = payload[key];
+    if (!item || typeof item !== 'object') return;
+    const clean = {};
+    fields.forEach(field => {
+      const value = item[field];
+      if (field === 'status') {
+        if (value === 'up' || value === 'down') clean.status = value;
+      } else if (typeof value === 'number' && Number.isFinite(value)) {
+        clean[field] = value;
+      } else if (typeof value === 'string' && value.length <= 32) {
+        clean[field] = value;
+      }
+    });
+    //VN-Index, VN30 phải có value là số (giao diện gọi toLocaleString)
+    if ((key === 'vnindex' || key === 'vn30') && typeof clean.value !== 'number') return;
+    if (Object.keys(clean).length) result[key] = clean;
+  });
+  return result;
+}
+
 async function fetchLiveFinanceData() {
   // 1. Nếu có dữ liệu webhook tùy biến vừa được đẩy lên gần đây (dưới 15 phút), ưu tiên sử dụng
   if (customWebhookFinanceData && customWebhookFinanceData.expiresAt > Date.now()) {
@@ -448,11 +496,35 @@ async function handleApi(req, res, url) {
 
   // Webhook nhận dữ liệu giá thật từ hệ thống ngoài (POST)
   if (url.pathname === '/api/finance/webhook' && req.method === 'POST') {
+    //chưa đặt FINANCE_WEBHOOK_TOKEN => tắt webhook, không cho ai đẩy số liệu lên
+    if (!FINANCE_WEBHOOK_TOKEN) {
+      return sendJson(res, 503, { ok: false, error: 'Webhook tài chính chưa được bật (thiếu FINANCE_WEBHOOK_TOKEN)' });
+    }
+    //bắt buộc header x-webhook-token khớp token trên server
+    if (!isValidWebhookToken(req.headers['x-webhook-token'])) {
+      return sendJson(res, 401, { ok: false, error: 'Sai hoặc thiếu x-webhook-token' });
+    }
+
     let body = '';
-    req.on('data', chunk => { body += chunk; });
+    let tooLarge = false;
+    req.on('data', chunk => {
+      if (tooLarge) return;
+      body += chunk;
+      //quá 16KB => dừng nhận, tránh bị gửi dữ liệu khổng lồ làm đầy bộ nhớ
+      if (Buffer.byteLength(body) > WEBHOOK_MAX_BYTES) {
+        tooLarge = true;
+        sendJson(res, 413, { ok: false, error: 'Dữ liệu webhook quá lớn (tối đa 16KB)' });
+        req.destroy();
+      }
+    });
     req.on('end', () => {
+      if (tooLarge) return;
       try {
-        const payload = JSON.parse(body);
+        //chỉ giữ đúng các trường tài chính hợp lệ, bỏ hết trường lạ
+        const payload = pickFinanceFields(JSON.parse(body));
+        if (!Object.keys(payload).length) {
+          return sendJson(res, 400, { ok: false, error: 'Không có trường tài chính hợp lệ nào' });
+        }
         customWebhookFinanceData = {
           data: {
             ...payload,

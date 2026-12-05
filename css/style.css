@@ -3198,3 +3198,33 @@ img {
   opacity: 0.55;
   cursor: wait;
 }
+
+/* ==========================================================================
+   Widget Tài chính: dòng trạng thái (đang cập nhật / lỗi) và nhãn dữ liệu
+   ========================================================================== */
+.finance-updated-time {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.finance-updated-time.is-error {
+  color: var(--accent-crimson);
+  font-weight: 600;
+}
+
+.finance-data-label {
+  font-weight: 700;
+  padding: 0.05rem 0.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid currentColor;
+}
+
+.finance-data-label.is-live {
+  color: var(--accent-green);
+}
+
+.finance-data-label.is-sample {
+  color: var(--text-muted);
+}

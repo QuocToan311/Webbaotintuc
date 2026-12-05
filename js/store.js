@@ -1,5 +1,5 @@
 /* ==========================================================================
-   VNEWS 24H - Redux Store (Bookmarks & Offline & Thời tiết & Cài đặt & RSS & Tìm kiếm & Lịch sử đọc & Cửa sổ đọc bài & Báo Nói)
+   VNEWS 24H - Redux Store (Bookmarks & Offline & Thời tiết & Cài đặt & RSS & Tìm kiếm & Lịch sử đọc & Cửa sổ đọc bài & Báo Nói & Tài chính)
    ========================================================================== */
 
 // ---- Action types ----
@@ -36,7 +36,10 @@ const ActionTypes = {
   READER_TRANSLATE_RECEIVED: 'reader/translateReceived',
   READER_TRANSLATE_FAILED: 'reader/translateFailed',
   AUDIO_TRACK_STARTED: 'audio/trackStarted',
-  AUDIO_PAUSED: 'audio/paused'
+  AUDIO_PAUSED: 'audio/paused',
+  FINANCE_REQUESTED: 'finance/requested',
+  FINANCE_RECEIVED: 'finance/received',
+  FINANCE_FAILED: 'finance/failed'
 };
 
 // ---- Action creators ----
@@ -118,7 +121,13 @@ const actions = {
   //giờ bắt đầu lấy ở đây để reducer vẫn là hàm thuần, đồng hồ 00:12 tự tính từ giờ này
   startAudioTrack: track => ({ type: ActionTypes.AUDIO_TRACK_STARTED, payload: { track, startedAt: Date.now() } }),
   //bấm tạm dừng hoặc giọng đọc bị lỗi
-  pauseAudio: () => ({ type: ActionTypes.AUDIO_PAUSED })
+  pauseAudio: () => ({ type: ActionTypes.AUDIO_PAUSED }),
+  //bắt đầu gọi /api/finance
+  requestFinance: () => ({ type: ActionTypes.FINANCE_REQUESTED }),
+  //gọi API thành công, payload = data server trả về (vnindex, vn30, gold_sjc, ...)
+  receiveFinance: data => ({ type: ActionTypes.FINANCE_RECEIVED, payload: data }),
+  //gọi API lỗi, payload = nội dung lỗi
+  failFinance: message => ({ type: ActionTypes.FINANCE_FAILED, payload: message })
 };
 
 // ---- Đọc/ghi localStorage an toàn ----
@@ -444,6 +453,27 @@ function readerReducer(state = initialReaderState, action) {
   }
 }
 
+//tài chính: giống thời tiết, không lưu localStorage
+const initialFinanceState = {
+  status: 'idle', //idle | loading | success | error
+  data: null,     //số liệu lần gần nhất lấy được, null = chưa lấy được lần nào (đang hiện số mẫu trong HTML)
+  error: null
+};
+
+function financeReducer(state = initialFinanceState, action) {
+  switch (action.type) {
+    case ActionTypes.FINANCE_REQUESTED:
+      return { ...state, status: 'loading', error: null };
+    case ActionTypes.FINANCE_RECEIVED:
+      return { status: 'success', data: action.payload, error: null };
+    case ActionTypes.FINANCE_FAILED:
+      //lỗi => giữ số liệu cũ (nếu có), chỉ lưu lỗi
+      return { ...state, status: 'error', error: action.payload };
+    default:
+      return state;
+  }
+}
+
 //Báo Nói: chỉ lưu bài đang đọc chứ không lưu cả danh sách
 //danh sách phát được tính từ tin RSS bằng selectAudioPlaylist
 //=> RSS làm mới thì vẫn bám đúng bài đang đọc theo id
@@ -589,7 +619,8 @@ const store = Redux.createStore(
     search: searchReducer,
     history: historyReducer,
     reader: readerReducer,
-    audio: audioReducer
+    audio: audioReducer,
+    finance: financeReducer
   }),
   window.__REDUX_DEVTOOLS_EXTENSION__ && window.__REDUX_DEVTOOLS_EXTENSION__()
 );
