@@ -2248,7 +2248,6 @@ img {
   box-shadow: var(--shadow-sm);
   transition: var(--transition);
 }
-
 .translate-dropdown-wrapper:hover {
   border-color: var(--accent-blue);
 }
