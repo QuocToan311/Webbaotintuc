@@ -19,10 +19,8 @@ document.addEventListener('DOMContentLoaded', () => {
   initFinanceWidget();
 });
 
-let rssArticles = [];
-let rssVisibleCount = 6;
-let rssSource = 'vnexpress';
-let rssCategory = 'home';
+//trạng thái RSS (nguồn, chuyên mục, danh sách tin...) nằm trong store.getState().rss
+//AbortController không phải dữ liệu thuần nên giữ ngoài store
 let rssRequestController = null;
 
 const rssCategoryMap = {
@@ -38,31 +36,48 @@ function initRssIntegration() {
   const refreshBtn = document.getElementById('rss-refresh-btn');
   const loadMoreBtn = document.getElementById('rss-load-more-btn');
 
+  //dropdown hiện đúng nguồn báo đã lưu từ lần trước
+  if (sourceSelect) sourceSelect.value = store.getState().rss.source;
+
+  //vẽ lại khi store thay đổi
+  let prevRss = store.getState().rss;
+  store.subscribe(() => {
+    const rss = store.getState().rss;
+    //danh sách tin hoặc số tin hiển thị đổi => vẽ lại tin
+    //tải lỗi nhưng giữ tin cũ => danh sách không đổi, vẫn phải vẽ lại để xóa skeleton loading
+    const failedKeepingOldItems = rss.status === 'error' && prevRss.status === 'loading';
+    if (rss.items !== prevRss.items || rss.visibleCount !== prevRss.visibleCount || failedKeepingOldItems) renderRssNews();
+    //trạng thái tải đổi => bật / tắt icon xoay của nút làm mới
+    if (rss.status !== prevRss.status) renderRssRefreshButton(rss.status);
+    prevRss = rss;
+  });
+
   if (sourceSelect) {
     sourceSelect.addEventListener('change', () => {
-      rssSource = sourceSelect.value;
+      store.dispatch(actions.changeRssSource(sourceSelect.value));
       loadRssFeed(true);
     });
   }
   if (refreshBtn) refreshBtn.addEventListener('click', () => loadRssFeed(true));
   if (loadMoreBtn) loadMoreBtn.addEventListener('click', () => {
-    rssVisibleCount += 9;
-    renderRssNews();
-    showToast(`Đã tải thêm bài viết (Đang hiển thị ${Math.min(rssVisibleCount, rssArticles.length)}/${rssArticles.length} bài)`);
+    store.dispatch(actions.loadMoreRss());
+    //đọc lại store sau khi dispatch để báo đúng số tin đang hiện
+    const { items, visibleCount } = store.getState().rss;
+    showToast(`Đã tải thêm bài viết (Đang hiển thị ${Math.min(visibleCount, items.length)}/${items.length} bài)`);
   });
 
   loadRssFeed(false);
-  setInterval(() => loadRssFeed(false), 5 * 60 * 1000);
+  //tự làm mới mỗi 5 phút: chạy ngầm, giữ số tin đã 'Xem thêm', không hiện toast
+  setInterval(() => loadRssFeed(false, true), 5 * 60 * 1000);
 }
 
-async function loadRssFeed(forceRefresh) {
-  const refreshBtn = document.getElementById('rss-refresh-btn');
+async function loadRssFeed(forceRefresh, isBackground = false) {
+  //đang có request cũ => hủy để không bị tin cũ đè lên tin mới
   if (rssRequestController) rssRequestController.abort();
   rssRequestController = new AbortController();
-  if (refreshBtn) {
-    refreshBtn.disabled = true;
-    refreshBtn.classList.add('is-loading');
-  }
+
+  //báo cho store biết đang bắt đầu tải
+  store.dispatch(actions.requestRss());
 
   // Hiển thị Skeleton Loading khi người dùng chủ động làm mới hoặc đổi danh mục
   if (forceRefresh) {
@@ -70,37 +85,48 @@ async function loadRssFeed(forceRefresh) {
   }
 
   try {
+    //lấy nguồn và chuyên mục hiện tại từ store
+    const { source, category } = store.getState().rss;
     const query = new URLSearchParams({
-      source: rssSource,
-      category: rssCategory,
+      source,
+      category,
       ...(forceRefresh ? { refresh: '1' } : {})
     });
     const response = await fetch(`/api/rss?${query}`, { signal: rssRequestController.signal });
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || 'Không thể tải RSS');
-    rssArticles = result.items.map(normalizeRssArticle);
-    rssVisibleCount = 6;
-    NEWS_DATA.breakingNews = rssArticles.slice(0, 8).map(item => item.title);
-    renderRssNews();
-    // Đồng bộ lại danh sách phát với toàn bộ các tin tức mới tải về
-    if (typeof refreshAudioPlaylist === 'function') {
-      refreshAudioPlaylist();
-    }
-    showToast(`Đã cập nhật ${rssArticles.length} tin từ ${result.source}`);
+
+    const items = result.items.map(normalizeRssArticle);
+    //lưu tin vào store => subscribe ở initRssIntegration sẽ tự gọi renderRssNews
+    store.dispatch(actions.receiveRss(items, isBackground));
+
+    NEWS_DATA.breakingNews = items.slice(0, 8).map(item => item.title);
+    //danh sách phát Báo Nói tự cập nhật theo rss.items (subscribe trong initAudioPlayer)
+    if (!isBackground) showToast(`Đã cập nhật ${items.length} tin từ ${result.source}`);
   } catch (error) {
-    if (error.name !== 'AbortError') {
-      rssArticles = getFallbackArticles();
-      rssVisibleCount = 6;
-      renderRssNews();
-      showToast(`RSS tạm thời không khả dụng, đang dùng dữ liệu mẫu`);
-      console.error('RSS loading failed:', error);
-    }
-  } finally {
-    if (refreshBtn) {
-      refreshBtn.disabled = false;
-      refreshBtn.classList.remove('is-loading');
+    //request bị hủy vì đã có request mới => bỏ qua
+    if (error.name === 'AbortError') return;
+
+    console.error('RSS loading failed:', error);
+    //lưu lỗi vào store, reducer tự quyết giữ tin cũ hay dùng dữ liệu mẫu
+    store.dispatch(actions.failRss(error.message, getFallbackArticles()));
+
+    if (!isBackground) {
+      showToast(store.getState().rss.isFallback
+        ? 'RSS tạm thời không khả dụng, đang dùng dữ liệu mẫu'
+        : 'Không làm mới được RSS, đang giữ tin cũ');
     }
   }
+}
+
+function renderRssRefreshButton(status) {
+  const refreshBtn = document.getElementById('rss-refresh-btn');
+  if (!refreshBtn) return;
+
+  //đang tải => khóa nút và cho icon xoay
+  const isLoading = status === 'loading';
+  refreshBtn.disabled = isLoading;
+  refreshBtn.classList.toggle('is-loading', isLoading);
 }
 
 function normalizeRssArticle(item) {
@@ -123,6 +149,8 @@ function getFallbackArticles() {
 }
 
 function renderRssNews() {
+  //lấy danh sách tin và số tin hiển thị từ store
+  const { items: rssArticles, visibleCount: rssVisibleCount } = store.getState().rss;
   const visible = rssArticles.slice(0, rssVisibleCount);
   if (!visible.length) return;
 
@@ -186,9 +214,22 @@ function renderRssNews() {
   if (statusEl) {
     statusEl.textContent = `Đang hiển thị ${Math.min(rssVisibleCount, rssArticles.length)} trên tổng số ${rssArticles.length} bài viết mới nhất`;
   }
+
+  //vẽ lại tin xong => tô nhạt các tin đã đọc
+  markReadArticles();
+}
+
+//tin đã có trong lịch sử đọc => thêm class is-read (tiêu đề nhạt màu hơn)
+//chỉ đổi class chứ không vẽ lại cả danh sách để ảnh không bị tải lại
+function markReadArticles() {
+  const state = store.getState();
+  document.querySelectorAll('[data-rss-id]').forEach(el => {
+    el.classList.toggle('is-read', selectors.isRead(state, el.dataset.rssId));
+  });
 }
 
 function findRssArticle(id) {
+  const rssArticles = store.getState().rss.items;
   return rssArticles.find(article => article.id === id) || getFallbackArticles().find(article => article.id === id) || rssArticles[0];
 }
 
@@ -322,23 +363,34 @@ function initThemeToggle() {
   const themeIcon = document.getElementById('theme-icon');
   const themeLabel = document.getElementById('theme-label');
 
-  const savedTheme = localStorage.getItem('vnews-theme') ||
-    (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  //vẽ lại theme mỗi khi preferences.theme trong store thay đổi
+  let prevTheme = store.getState().preferences.theme;
+  store.subscribe(() => {
+    const theme = store.getState().preferences.theme;
+    if (theme !== prevTheme) applyTheme(getActiveTheme());
+    prevTheme = theme;
+  });
 
-  applyTheme(savedTheme);
+  //lần đầu vào trang => áp dụng theme đã lưu, chưa lưu thì theo máy
+  applyTheme(getActiveTheme());
 
   if (themeToggleBtn) {
     themeToggleBtn.addEventListener('click', () => {
-      const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
-      const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-      applyTheme(newTheme);
+      const newTheme = getActiveTheme() === 'dark' ? 'light' : 'dark';
+      //gửi lựa chọn vào store => store tự lưu localStorage, subscribe tự gọi applyTheme
+      store.dispatch(actions.setTheme(newTheme));
       showToast(`Đã chuyển sang giao diện ${newTheme === 'dark' ? 'Tối' : 'Sáng'}`);
     });
   }
 
+  function getActiveTheme() {
+    //người dùng đã bấm nút => dùng theme đã chọn, chưa bấm => theo cài đặt sáng/tối của máy
+    return store.getState().preferences.theme ||
+      (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  }
+
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('vnews-theme', theme);
 
     if (themeIcon) {
       themeIcon.className = theme === 'dark' ? 'fa-solid fa-moon' : 'fa-solid fa-sun';
@@ -354,21 +406,33 @@ function initThemeToggle() {
    4. Bookmarks & Offline Reading System
    ========================================================================== */
 function initBookmarks() {
-  const bookmarkBtn = document.getElementById('bookmark-toggle-btn');
-  const drawer = document.getElementById('bookmarks-drawer');
+  const bookmarkBtn = document.getElementById('bookmark-toggle-btn'); 
   const drawerBackdrop = document.getElementById('drawer-backdrop');
   const drawerCloseBtn = document.getElementById('drawer-close-btn');
 
   updateBookmarkUI();
+
+  renderHistoryList();
 
   let prevState = store.getState();
   store.subscribe(() => {
     const state = store.getState();
     if (state.bookmarks !== prevState.bookmarks || state.offline !== prevState.offline) {
       updateBookmarkUI();
-      if (currentArticleData) updateOfflineButtonState(currentArticleData.id);
+      const openedArticle = store.getState().reader.article;
+      if (openedArticle) updateOfflineButtonState(openedArticle.id);
+    }
+    //lịch sử đọc thay đổi => vẽ lại tab 'Đọc gần đây' và tô nhạt tin đã đọc
+    if (state.history !== prevState.history) {
+      renderHistoryList();
+      markReadArticles();
     }
     prevState = state;
+  });
+
+  //bấm tab 'Đã lưu' / 'Đọc gần đây' trong ngăn kéo
+  document.querySelectorAll('.drawer-tab').forEach(tab => {
+    tab.addEventListener('click', () => switchDrawerTab(tab.dataset.tab));
   });
 
   if (bookmarkBtn) {
@@ -390,6 +454,8 @@ function openBookmarksDrawer() {
 
   if (drawer && drawerBackdrop) {
     renderBookmarksList();
+    //mở ngăn kéo từ nút Đã lưu => luôn về tab 'Đã lưu'
+    switchDrawerTab('bookmarks');
     drawer.classList.add('active');
     drawerBackdrop.classList.add('active');
   }
@@ -468,68 +534,104 @@ function renderBookmarksList() {
     }
   };
 }
+
+//đổi tab trong ngăn kéo, tab = 'bookmarks' | 'history'
+function switchDrawerTab(tab) {
+  const bookmarksList = document.getElementById('bookmarks-list');
+  const historyList = document.getElementById('history-list');
+  const titleEl = document.getElementById('drawer-title-text');
+
+  //đổi trạng thái nút tab
+  document.querySelectorAll('.drawer-tab').forEach(btn => {
+    const active = btn.dataset.tab === tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
+  //hiện danh sách của tab đang chọn
+  if (bookmarksList) bookmarksList.hidden = tab !== 'bookmarks';
+  if (historyList) historyList.hidden = tab !== 'history';
+
+  //đổi tiêu đề ngăn kéo
+  if (titleEl) titleEl.textContent = tab === 'history' ? 'Bài Viết Đọc Gần Đây' : 'Bài Viết Đã Lưu Đọc Sau';
+}
+
+//đổi giờ đọc sang chữ dễ đọc, vd 'Vừa xong', '5 phút trước', '28/11 14:30'
+function formatReadAt(timestamp) {
+  const minutes = Math.floor((Date.now() - timestamp) / 60000);
+  if (minutes < 1) return 'Vừa xong';
+  if (minutes < 60) return `${minutes} phút trước`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} giờ trước`;
+
+  const date = new Date(timestamp);
+  const pad = number => String(number).padStart(2, '0');
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function renderHistoryList() {
+  const history = store.getState().history;
+  const listEl = document.getElementById('history-list');
+  if (!listEl) return;
+
+  //chưa đọc bài nào => hiện hướng dẫn
+  if (history.length === 0) {
+    listEl.innerHTML = `
+      <div style="text-align: center; padding: 3rem 1rem; color: var(--text-muted);">
+        <i class="fa-solid fa-clock-rotate-left" style="font-size: 2.5rem; margin-bottom: 1rem; display: block; opacity: 0.5;"></i>
+        <p style="font-weight: 600;">Chưa có bài viết nào được đọc</p>
+        <p style="font-size: 0.8125rem; margin-top: 0.35rem;">Các bài bạn mở đọc sẽ tự hiện ở đây (tối đa ${HISTORY_MAX} bài gần nhất).</p>
+      </div>
+    `;
+    return;
+  }
+
+  //thanh trên cùng: số bài + nút xóa toàn bộ
+  const toolbar = `
+    <div class="history-toolbar">
+      <span>${history.length} bài đọc gần nhất</span>
+      <button type="button" class="history-clear-btn">
+        <i class="fa-solid fa-trash-can"></i> Xóa lịch sử
+      </button>
+    </div>
+  `;
+
+  listEl.innerHTML = toolbar + history.map(item => `
+    <div class="bookmark-item" style="display: flex; gap: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--border-subtle); align-items: center;">
+      <div style="flex: 1;">
+        <span style="font-size: 0.7rem; font-weight: 700; color: var(--accent-crimson); text-transform: uppercase;">${escapeHtml(item.category || item.source || 'Tin tức')}</span>
+        <h5 class="history-open" data-id="${escapeAttribute(item.id)}" style="font-size: 0.85rem; font-weight: 600; line-height: 1.35; margin: 0.2rem 0; cursor: pointer;">${escapeHtml(item.title)}</h5>
+        <span style="font-size: 0.75rem; color: var(--text-muted);"><i class="fa-regular fa-clock"></i> Đọc ${escapeHtml(formatReadAt(item.readAt))}</span>
+      </div>
+      <button class="history-remove" data-id="${escapeAttribute(item.id)}" style="color: var(--text-muted); padding: 0.4rem; border-radius: 4px;" title="Xóa khỏi lịch sử">
+        <i class="fa-solid fa-trash-can"></i>
+      </button>
+    </div>
+  `).join('');
+
+  //gán bằng "=" giống danh sách Đã lưu để không bị gắn trùng sự kiện
+  listEl.onclick = (event) => {
+    const openEl = event.target.closest('.history-open');
+    const removeEl = event.target.closest('.history-remove');
+    const clearEl = event.target.closest('.history-clear-btn');
+    if (openEl) {
+      openReaderModalById(openEl.dataset.id);
+      closeBookmarksDrawer();
+    } else if (removeEl) {
+      store.dispatch(actions.removeHistory(removeEl.dataset.id));
+    } else if (clearEl) {
+      //hỏi lại trước khi xóa hết
+      if (confirm('Xóa toàn bộ lịch sử đọc?')) store.dispatch(actions.clearHistory());
+    }
+  };
+}
 /* ==========================================================================
    5. Continuous Audio News Playlist (Phát Danh Sách Tin Tức Tự Động)
    ========================================================================== */
-let audioPlaylist = [];
-let currentTrackIndex = 0;
-let isPlaylistPlaying = false;
-let trackSeconds = 0;
-let trackTimerInterval = null;
-
-function buildAudioPlaylist() {
-  const playlist = [];
-
-  // 1. Thu thập tối đa 15-20 tin mới nhất từ RSS hiện tại
-  if (rssArticles && rssArticles.length > 0) {
-    rssArticles.slice(0, 15).forEach((item, idx) => {
-      if (item && item.title) {
-        playlist.push({
-          id: item.id || `rss-track-${idx}`,
-          title: item.title,
-          sapo: item.sapo || item.description || '',
-          category: item.category || 'Tin Tức',
-          source: item.source || 'VNEWS'
-        });
-      }
-    });
-  }
-
-  // 2. Bổ sung thêm tin tiêu điểm từ NEWS_DATA nếu danh sách còn ít
-  if (typeof NEWS_DATA !== 'undefined') {
-    const allMock = [
-      NEWS_DATA.mainHero,
-      NEWS_DATA.eMagazine,
-      ...(NEWS_DATA.subHeroes || []),
-      ...(NEWS_DATA.businessNews || [])
-    ].filter(Boolean);
-
-    allMock.forEach(item => {
-      if (item && item.title && !playlist.some(p => p.id === item.id)) {
-        playlist.push({
-          id: item.id,
-          title: item.title,
-          sapo: item.sapo || '',
-          category: item.category || 'Tiêu Điểm',
-          source: 'Biên Tập VNEWS'
-        });
-      }
-    });
-  }
-
-  return playlist;
-}
-
-function refreshAudioPlaylist() {
-  const wasPlaying = isPlaylistPlaying;
-  audioPlaylist = buildAudioPlaylist();
-  // Giữ nguyên track hiện tại nếu hợp lệ
-  if (currentTrackIndex >= audioPlaylist.length) {
-    currentTrackIndex = 0;
-  }
-  updateAudioPlayerUI();
-  renderPlaylistDropdown();
-}
+//bài đang đọc, đang phát hay dừng nằm trong store.getState().audio
+//danh sách phát lấy bằng selectAudioPlaylist(store.getState())
+//2 biến dưới đây không phải dữ liệu nên để ngoài store (giống AbortController của RSS)
+let audioTimerInterval = null; //đồng hồ 00:12, chỉ chạy khi đang phát
+let audioSpeechToken = 0;      //tăng mỗi lần đọc bài mới / dừng => bỏ qua sự kiện onend, onerror của bài cũ
 
 function initAudioPlayer() {
   const playBtn = document.getElementById('audio-play-toggle');
@@ -537,10 +639,24 @@ function initAudioPlayer() {
   const nextBtn = document.getElementById('audio-next-btn');
   const drawerToggle = document.getElementById('playlist-drawer-toggle');
   const dropdown = document.getElementById('playlist-dropdown');
+  const container = document.getElementById('playlist-items-container');
 
-  audioPlaylist = buildAudioPlaylist();
-  updateAudioPlayerUI();
-  renderPlaylistDropdown();
+  //vẽ lần đầu (chưa có tin RSS thì hiện tin mẫu)
+  renderAudioPlayer();
+
+  //vẽ lại khi bài đang đọc / trạng thái phát / tin RSS thay đổi
+  let prevAudio = store.getState().audio;
+  let prevItems = store.getState().rss.items;
+  store.subscribe(() => {
+    const state = store.getState();
+    if (state.audio !== prevAudio || state.rss.items !== prevItems) renderAudioPlayer();
+    //bắt đầu / dừng / sang bài mới => chạy lại đồng hồ
+    if (state.audio.isPlaying !== prevAudio.isPlaying || state.audio.startedAt !== prevAudio.startedAt) {
+      updateAudioTimer();
+    }
+    prevAudio = state.audio;
+    prevItems = state.rss.items;
+  });
 
   if (playBtn) {
     playBtn.addEventListener('click', toggleAudioPlay);
@@ -554,6 +670,16 @@ function initAudioPlayer() {
     nextBtn.addEventListener('click', playNextTrack);
   }
 
+  //bấm 1 bài trong danh sách => phát bài đó (thay cho onclick viết trong HTML)
+  if (container) {
+    container.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-track-id]');
+      if (!row) return;
+      const playlist = selectAudioPlaylist(store.getState());
+      playTrackAt(playlist.findIndex(track => track.id === row.dataset.trackId));
+    });
+  }
+
   if (drawerToggle && dropdown) {
     drawerToggle.addEventListener('click', () => {
       const isOpen = dropdown.classList.toggle('open');
@@ -562,167 +688,187 @@ function initAudioPlayer() {
   }
 }
 
-function updateAudioPlayerUI() {
-  if (!audioPlaylist || audioPlaylist.length === 0) {
-    audioPlaylist = buildAudioPlaylist();
-  }
-  const track = audioPlaylist[currentTrackIndex];
-  if (!track) return;
+//vẽ thanh Báo Nói và danh sách phát theo store
+function renderAudioPlayer() {
+  const state = store.getState();
+  const { track, isPlaying } = state.audio;
+  const playlist = selectAudioPlaylist(state);
+  const index = selectAudioIndex(state);
+
+  //chưa bấm phát => hiện tin 1, đang đọc bài đã trôi khỏi RSS => vẫn hiện bài đang đọc
+  const shownTrack = track || playlist[0];
+  if (!shownTrack) return;
 
   const titleEl = document.getElementById('audio-track-title');
   const subEl = document.getElementById('audio-track-sub');
   const badgeEl = document.getElementById('playlist-badge');
+  const barEl = document.getElementById('audio-highlight-bar');
+  const playIcon = document.getElementById('audio-play-icon');
 
-  if (titleEl) titleEl.textContent = track.title;
-  if (subEl) subEl.textContent = `${track.category} • ${track.source} • Tự động chuyển bài tiếp theo`;
-  if (badgeEl) badgeEl.textContent = `Tin ${currentTrackIndex + 1} / ${audioPlaylist.length}`;
+  if (titleEl) titleEl.textContent = shownTrack.title;
+  if (subEl) subEl.textContent = `${shownTrack.category} • ${shownTrack.source} • Tự động chuyển bài tiếp theo`;
+  if (badgeEl) {
+    badgeEl.textContent = !track || index >= 0
+      ? `Tin ${Math.max(index, 0) + 1} / ${playlist.length}`
+      : `Tin cũ • ${playlist.length} tin mới`;
+  }
+  if (barEl) barEl.classList.toggle('audio-playing', isPlaying);
+  if (playIcon) playIcon.className = isPlaying ? 'fa-solid fa-pause' : 'fa-solid fa-play';
 
-  renderPlaylistDropdown();
+  renderPlaylistDropdown(playlist, track ? index : 0);
 }
 
-function renderPlaylistDropdown() {
+function renderPlaylistDropdown(playlist, activeIndex) {
   const container = document.getElementById('playlist-items-container');
-  if (!container || !audioPlaylist || audioPlaylist.length === 0) return;
+  if (!container || playlist.length === 0) return;
 
-  container.innerHTML = audioPlaylist.map((item, idx) => `
-    <div class="playlist-track-row ${idx === currentTrackIndex ? 'active' : ''}" onclick="selectTrackAndPlay(${idx})">
+  //tiêu đề lấy từ RSS => phải escape
+  container.innerHTML = playlist.map((item, idx) => `
+    <div class="playlist-track-row ${idx === activeIndex ? 'active' : ''}" data-track-id="${escapeAttribute(item.id)}">
       <div class="playlist-track-left">
-        <span class="playlist-track-idx">0${idx + 1}</span>
-        <span class="playlist-track-name">${item.title}</span>
+        <span class="playlist-track-idx">${String(idx + 1).padStart(2, '0')}</span>
+        <span class="playlist-track-name">${escapeHtml(item.title)}</span>
       </div>
       <i class="fa-solid fa-volume-high playlist-track-playing-icon"></i>
     </div>
   `).join('');
 }
 
-function selectTrackAndPlay(idx) {
-  if (idx < 0 || idx >= audioPlaylist.length) return;
-  currentTrackIndex = idx;
-  playCurrentTrack();
+//đồng hồ đếm giây: tính từ audio.startedAt trong store
+function updateAudioTimer() {
+  const { isPlaying, startedAt } = store.getState().audio;
+  const timeDisplay = document.getElementById('audio-time-display');
+
+  clearInterval(audioTimerInterval);
+  audioTimerInterval = null;
+
+  if (!isPlaying || !startedAt) {
+    if (timeDisplay) timeDisplay.textContent = '00:00 / 00:00';
+    return;
+  }
+
+  const renderTime = () => {
+    const seconds = Math.floor((Date.now() - startedAt) / 1000);
+    const mins = Math.floor(seconds / 60).toString().padStart(2, '0');
+    const secs = (seconds % 60).toString().padStart(2, '0');
+    if (timeDisplay) timeDisplay.textContent = `${mins}:${secs} / Auto`;
+  };
+  renderTime();
+  audioTimerInterval = setInterval(renderTime, 1000);
 }
 
 function playNextTrack() {
-  if (!audioPlaylist || audioPlaylist.length === 0) return;
-  if (currentTrackIndex < audioPlaylist.length - 1) {
-    currentTrackIndex++;
-  } else {
-    currentTrackIndex = 0; // lặp lại từ đầu
-  }
-  playCurrentTrack();
+  const playlist = selectAudioPlaylist(store.getState());
+  if (playlist.length === 0) return;
+  const index = selectAudioIndex(store.getState());
+  //hết danh sách thì quay lại tin 1, bài đang đọc đã trôi khỏi RSS cũng bắt đầu từ tin 1
+  playTrackAt(index < 0 || index >= playlist.length - 1 ? 0 : index + 1);
 }
 
 function playPrevTrack() {
-  if (!audioPlaylist || audioPlaylist.length === 0) return;
-  if (currentTrackIndex > 0) {
-    currentTrackIndex--;
-  } else {
-    currentTrackIndex = audioPlaylist.length - 1;
-  }
-  playCurrentTrack();
+  const playlist = selectAudioPlaylist(store.getState());
+  if (playlist.length === 0) return;
+  const index = selectAudioIndex(store.getState());
+  //đang ở tin 1 thì quay về bài cuối
+  playTrackAt(index > 0 ? index - 1 : playlist.length - 1);
 }
 
 function toggleAudioPlay() {
-  if (isPlaylistPlaying) {
+  const state = store.getState();
+  if (state.audio.isPlaying) {
     pauseAudio();
-  } else {
-    playCurrentTrack();
+    return;
   }
+  //phát tiếp đúng bài vừa dừng, chưa phát lần nào hoặc bài đã trôi khỏi RSS thì phát tin 1
+  playTrackAt(Math.max(selectAudioIndex(state), 0));
 }
 
-function playCurrentTrack() {
+//đọc bài ở vị trí index trong danh sách phát
+function playTrackAt(index) {
   if (!('speechSynthesis' in window)) {
     showToast('Trình duyệt không hỗ trợ phát giọng nói');
     return;
   }
 
-  if (!audioPlaylist || audioPlaylist.length === 0) {
-    audioPlaylist = buildAudioPlaylist();
-  }
-
-  const track = audioPlaylist[currentTrackIndex];
+  const playlist = selectAudioPlaylist(store.getState());
+  const track = playlist[index];
   if (!track) return;
 
+  //đổi token trước khi cancel => onend / onerror của bài cũ bị bỏ qua
+  const token = ++audioSpeechToken;
   window.speechSynthesis.cancel();
-  clearInterval(trackTimerInterval);
 
-  isPlaylistPlaying = true;
-  trackSeconds = 0;
-
-  const container = document.getElementById('audio-highlight-bar');
-  const playIcon = document.getElementById('audio-play-icon');
-  const timeDisplay = document.getElementById('audio-time-display');
-
-  if (container) container.classList.add('audio-playing');
-  if (playIcon) playIcon.className = 'fa-solid fa-pause';
-
-  updateAudioPlayerUI();
+  //báo store bài đang đọc => subscribe tự đổi tiêu đề, nút, đồng hồ
+  store.dispatch(actions.startAudioTrack(track));
 
   // Nội dung đọc: Giới thiệu tiêu đề và phần tóm tắt
-  const textToRead = `Tin số ${currentTrackIndex + 1}: ${track.title}. ${track.sapo}`;
-  const utterance = new SpeechSynthesisUtterance(textToRead);
+  const utterance = new SpeechSynthesisUtterance(`Tin số ${index + 1}: ${track.title}. ${track.sapo}`);
   utterance.lang = 'vi-VN';
   utterance.rate = 1.0;
 
-  // Khi đọc xong bài này: tự động chuyển sang bài tiếp theo và lặp lại vòng lặp
+  // Khi đọc xong bài này: tự động chuyển sang bài tiếp theo
   utterance.onend = () => {
-    if (currentTrackIndex < audioPlaylist.length - 1) {
-      currentTrackIndex++;
-      showToast(`Đang chuyển sang bài tiếp theo (${currentTrackIndex + 1}/${audioPlaylist.length})...`);
-      playCurrentTrack();
-    } else {
-      // Khi đã nghe hết danh sách: Tự động quay lại bài đầu tiên và tiếp tục phát
-      showToast('Đã hết danh sách tin, tự động phát lại từ đầu bài mới nhất...');
-      currentTrackIndex = 0;
-      // Thử làm mới RSS feed ngầm để lấy thêm tin mới
-      if (typeof loadRssFeed === 'function') {
-        loadRssFeed(true).catch(() => {});
-      }
-      setTimeout(() => {
-        playCurrentTrack();
-      }, 1000);
-    }
+    if (token !== audioSpeechToken) return;
+    handleAudioTrackEnded();
   };
 
   utterance.onerror = (e) => {
+    if (token !== audioSpeechToken) return;
     console.warn('Speech error:', e);
-    pauseAudio();
+    //chỉ ghi là đã dừng, không gọi cancel() nữa
+    //vì lỗi thường do chỗ khác vừa cancel để đọc (vd nút 'Nghe AI đọc'), cancel lại sẽ tắt luôn giọng đó
+    audioSpeechToken++;
+    store.dispatch(actions.pauseAudio());
   };
 
   window.speechSynthesis.speak(utterance);
-  showToast(`Đang phát bài ${currentTrackIndex + 1}/${audioPlaylist.length}: ${track.title.slice(0, 40)}...`);
+  showToast(`Đang phát bài ${index + 1}/${playlist.length}: ${track.title.slice(0, 40)}...`);
+}
 
-  trackTimerInterval = setInterval(() => {
-    trackSeconds++;
-    const mins = Math.floor(trackSeconds / 60).toString().padStart(2, '0');
-    const secs = (trackSeconds % 60).toString().padStart(2, '0');
-    if (timeDisplay) timeDisplay.textContent = `${mins}:${secs} / Auto`;
-  }, 1000);
+//đọc xong 1 bài
+async function handleAudioTrackEnded() {
+  const playlist = selectAudioPlaylist(store.getState());
+  const index = selectAudioIndex(store.getState());
+
+  //chưa hết danh sách => đọc bài tiếp theo (bài đã trôi khỏi RSS => tin 1)
+  if (index < playlist.length - 1) {
+    playTrackAt(index + 1);
+    return;
+  }
+
+  //hết danh sách => làm mới RSS ngầm (không hiện khung tải, giữ số tin đã Xem thêm) rồi đọc lại từ tin 1
+  showToast('Đã hết danh sách tin, tự động phát lại từ đầu bài mới nhất...');
+  const token = audioSpeechToken;
+  await loadRssFeed(false, true);
+
+  //trong lúc chờ người dùng đã bấm dừng hoặc chọn bài khác => thôi
+  if (token !== audioSpeechToken || !store.getState().audio.isPlaying) return;
+  playTrackAt(0);
 }
 
 function pauseAudio() {
-  isPlaylistPlaying = false;
-  const container = document.getElementById('audio-highlight-bar');
-  const playIcon = document.getElementById('audio-play-icon');
-  const timeDisplay = document.getElementById('audio-time-display');
-
-  if (container) container.classList.remove('audio-playing');
-  if (playIcon) playIcon.className = 'fa-solid fa-play';
-  if (timeDisplay) timeDisplay.textContent = '00:00 / 00:00';
-
-  clearInterval(trackTimerInterval);
+  //đổi token => sự kiện của bài đang đọc bị bỏ qua sau khi cancel
+  audioSpeechToken++;
   if ('speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }
+  store.dispatch(actions.pauseAudio());
 }
 
 /* ==========================================================================
    6. Reader Modal
    6. Reader Modal (Chế Độ Đọc Bài Báo Chi Tiết & Bình Luận & Dịch Thuật)
    ========================================================================== */
-let currentArticleData = null;
-let currentOriginalContent = null;
-let currentModalLang = 'vi';
-let currentFontSize = 17;
+//bài đang mở, ngôn ngữ, trạng thái tải / dịch, chế độ tập trung đều nằm trong store.getState().reader
+
+//tên ngôn ngữ hiện trên dòng báo 'Đang dịch sang ...'
+const LANG_NAMES = {
+  'en': 'English',
+  'fr': 'Français',
+  'zh-CN': '中文',
+  'ja': '日本語',
+  'ko': '한국어'
+};
 
 const LANG_TTS_MAP = {
   'vi': 'vi-VN',
@@ -742,10 +888,54 @@ function initArticleReader() {
   const focusBtn = document.getElementById('focus-mode-btn');
   const readerCard = modal?.querySelector('.reader-modal-card');
 
+  //đổi cỡ chữ mỗi khi preferences.fontSize trong store thay đổi
+  let prevFontSize = store.getState().preferences.fontSize;
+  store.subscribe(() => {
+    const fontSize = store.getState().preferences.fontSize;
+    if (fontSize !== prevFontSize) updateArticleFontSize();
+    prevFontSize = fontSize;
+  });
+
+  //áp dụng cỡ chữ đã lưu ngay khi vào trang
+  updateArticleFontSize();
+
+  //vẽ lại cửa sổ đọc bài mỗi khi store.reader thay đổi
+  let prevReader = store.getState().reader;
+  store.subscribe(() => {
+    const reader = store.getState().reader;
+    if (reader === prevReader) return;
+
+    //mở / đóng cửa sổ
+    if (reader.isOpen !== prevReader.isOpen) renderReaderVisibility(reader.isOpen);
+
+    //bật / tắt chế độ tập trung
+    if (reader.focusMode !== prevReader.focusMode) renderFocusMode(reader.focusMode);
+
+    //đổi bài, tải xong toàn văn, đổi ngôn ngữ hoặc dịch xong => vẽ lại nội dung
+    if (reader.article !== prevReader.article || reader.contentStatus !== prevReader.contentStatus ||
+        reader.lang !== prevReader.lang || reader.translateStatus !== prevReader.translateStatus ||
+        reader.translated !== prevReader.translated) {
+      renderReaderContent(reader);
+      renderReaderStatus(reader);
+    }
+    prevReader = reader;
+  });
+
   if (closeBtn) {
     closeBtn.addEventListener('click', closeReaderModal);
   }
   const translateSelect = document.getElementById('modal-translate-select');
+
+  //bấm nút 'Thử lại' (dịch lỗi) hoặc 'Tải lại' (tải toàn văn lỗi)
+  if (readerCard) {
+    readerCard.addEventListener('click', (e) => {
+      const retryBtn = e.target.closest('[data-reader-retry]');
+      if (!retryBtn) return;
+      const { article, lang } = store.getState().reader;
+      if (retryBtn.dataset.readerRetry === 'translate') translateModalArticle(lang);
+      if (retryBtn.dataset.readerRetry === 'content' && article) loadFullArticle(article);
+    });
+  }
 
   if (modal) {
     modal.addEventListener('click', (e) => {
@@ -754,44 +944,36 @@ function initArticleReader() {
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeReaderModal();
+    //chỉ đóng khi cửa sổ đang mở
+    if (e.key === 'Escape' && store.getState().reader.isOpen) closeReaderModal();
   });
 
   // Bật / tắt chế độ đọc tập trung.
-  if (focusBtn && readerCard) {
+  if (focusBtn) {
     focusBtn.addEventListener('click', () => {
-      const active = readerCard.classList.toggle('focus-mode');
+      store.dispatch(actions.toggleFocusMode());
+    });
+  }
 
-      focusBtn.innerHTML = active
-        ? '<i class="fa-solid fa-xmark"></i><span>Thoát chế độ tập trung</span>'
-        : '<i class="fa-solid fa-book-open"></i><span>Chế độ đọc tập trung</span>';
+  //chọn ngôn ngữ => dịch bài
+  if (translateSelect) {
+    translateSelect.addEventListener('change', (e) => {
+      translateModalArticle(e.target.value);
     });
   }
 
   // Tăng cỡ chữ.
-  if (translateSelect) {
-    translateSelect.addEventListener('change', async (e) => {
-      const targetLang = e.target.value;
-      await translateModalArticle(targetLang);
-    });
-  }
-
   if (fontPlusBtn) {
     fontPlusBtn.addEventListener('click', () => {
-      if (currentFontSize < 24) {
-        currentFontSize += 2;
-        updateArticleFontSize();
-      }
+      //giới hạn 13 - 25px do reducer kiểm tra
+      store.dispatch(actions.increaseFontSize());
     });
   }
 
   // Giảm cỡ chữ.
   if (fontMinusBtn) {
     fontMinusBtn.addEventListener('click', () => {
-      if (currentFontSize > 13) {
-        currentFontSize -= 2;
-        updateArticleFontSize();
-      }
+      store.dispatch(actions.decreaseFontSize());
     });
   }
 
@@ -839,69 +1021,21 @@ function updateArticleFontSize() {
   const bodyText = document.querySelector('.article-content-text');
 
   if (bodyText) {
-    bodyText.style.fontSize = `${currentFontSize}px`;
+    //lấy cỡ chữ từ store
+    bodyText.style.fontSize = `${store.getState().preferences.fontSize}px`;
   }
 }
 function openReaderModal(article) {
-  currentArticleData = article;
-  currentModalLang = 'vi';
-  const translateSelect = document.getElementById('modal-translate-select');
-  if (translateSelect) translateSelect.value = 'vi';
+  if (!article) return;
+
+  //mở bài => ghi vào lịch sử đọc
+  if (article.id) store.dispatch(actions.addHistory(article));
+
+  //đưa bài vào store => subscribe trong initArticleReader tự vẽ tiêu đề, ảnh, nội dung, mở cửa sổ
+  store.dispatch(actions.openReader(article));
 
   // Cập nhật trạng thái nút Lưu Offline
   updateOfflineButtonState(article.id);
-
-  const modal = document.getElementById('reader-modal');
-  if (!modal) return;
-
-  // Reset chế độ đọc tập trung khi mở bài viết mới.
-  const readerCard = modal.querySelector('.reader-modal-card');
-  if (readerCard) readerCard.classList.remove('focus-mode');
-
-  const focusBtn = document.getElementById('focus-mode-btn');
-  if (focusBtn) {
-    focusBtn.innerHTML = '<i class="fa-solid fa-book-open"></i><span>Chế độ đọc tập trung</span>';
-  }
-  const defaultContent = article.content || `<p>${article.sapo || ''}</p><p>Nội dung chi tiết đang được các phóng viên tiếp tục cập nhật...</p>`;
-
-  // Lưu trữ bản gốc để có thể hoàn nguyên tức thì khi chuyển về tiếng Việt
-  currentOriginalContent = {
-    title: article.title || '',
-    sapo: article.sapo || '',
-    content: defaultContent
-  };
-
-  document.getElementById('modal-cat-tag').textContent = article.category || 'Tin Tiêu Điểm';
-  document.getElementById('modal-title').textContent = article.title;
-  document.getElementById('modal-sapo').textContent = article.sapo || '';
-  document.getElementById('modal-author').textContent = article.author?.name || 'Ban Biên Tập VNews';
-  document.getElementById('modal-date').textContent = article.publishedAt || 'Hôm nay';
-  document.getElementById('modal-read-time').textContent = article.readTime || '4 phút đọc';
-
-  const modalImg = document.getElementById('modal-image');
-
-  if (modalImg && article.image) {
-    modalImg.src = imageUrl(article.image);
-    modalImg.style.display = 'block';
-  } else if (modalImg) {
-    modalImg.style.display = 'none';
-  }
-
-  const modalCaption = document.getElementById('modal-caption');
-
-  if (modalCaption) {
-    modalCaption.textContent = article.imageCaption || article.title;
-  }
-
-  const modalBody = document.getElementById('modal-body-content');
-
-  if (modalBody) {
-    modalBody.innerHTML = safeHtml(article.content) || `
-      <p>${article.sapo}</p>
-      <p>Nội dung chi tiết đang được các phóng viên chiến trường tiếp tục cập nhật theo diễn biến mới nhất của sự kiện...</p>
-    `;
-    modalBody.innerHTML = defaultContent;
-  }
 
   // Hiển thị bình luận.
   const commentsList = document.getElementById('modal-comments-list');
@@ -936,123 +1070,189 @@ function openReaderModal(article) {
     }
   }
 
-  // Mở modal.
-  modal.classList.add('active');
-  document.body.style.overflow = 'hidden';
+  //bài RSS chưa có toàn văn (và chưa có trong cache) => gọi /api/article
+  const opened = store.getState().reader.article;
+  if (opened.link && !opened.content) loadFullArticle(opened);
+}
 
-  if (article.link && !article.content) {
-    const modalBody = document.getElementById('modal-body-content');
-    if (modalBody) modalBody.innerHTML = '<p>Đang tải toàn văn bài viết...</p>';
-    loadFullArticle(article);
+//mở / đóng cửa sổ đọc bài
+function renderReaderVisibility(isOpen) {
+  const modal = document.getElementById('reader-modal');
+  if (modal) modal.classList.toggle('active', isOpen);
+  document.body.style.overflow = isOpen ? 'hidden' : '';
+
+  //đóng cửa sổ => dừng giọng đọc AI
+  if (!isOpen && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+}
+
+//bật / tắt chế độ đọc tập trung
+function renderFocusMode(focusMode) {
+  const readerCard = document.querySelector('#reader-modal .reader-modal-card');
+  const focusBtn = document.getElementById('focus-mode-btn');
+  if (readerCard) readerCard.classList.toggle('focus-mode', focusMode);
+  if (focusBtn) {
+    focusBtn.innerHTML = focusMode
+      ? '<i class="fa-solid fa-xmark"></i><span>Thoát chế độ tập trung</span>'
+      : '<i class="fa-solid fa-book-open"></i><span>Chế độ đọc tập trung</span>';
+  }
+}
+
+//nội dung gốc tiếng Việt của bài (chưa có toàn văn => dùng sapo)
+function getReaderOriginalContent(article) {
+  return article.content ||
+    `<p>${escapeHtml(article.sapo || '')}</p><p>Nội dung chi tiết đang được các phóng viên tiếp tục cập nhật...</p>`;
+}
+
+//vẽ tiêu đề, thông tin, ảnh, nội dung theo store.reader
+function renderReaderContent(reader) {
+  const { article, contentStatus, lang, translateStatus, translated } = reader;
+  if (!article) return;
+
+  //đã dịch xong => hiện bản dịch, còn lại => hiện bản gốc
+  const showTranslated = lang !== 'vi' && translateStatus === 'success' && translated;
+
+  const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  setText('modal-cat-tag', article.category || 'Tin Tiêu Điểm');
+  setText('modal-title', showTranslated ? translated.title : article.title || '');
+  setText('modal-sapo', showTranslated ? translated.sapo : article.sapo || '');
+  setText('modal-author', article.author?.name || 'Ban Biên Tập VNews');
+  setText('modal-date', article.publishedAt || 'Hôm nay');
+  setText('modal-read-time', article.readTime || '4 phút đọc');
+  setText('modal-caption', article.imageCaption || article.title || '');
+
+  //có ảnh thì hiện, không có thì ẩn
+  const modalImg = document.getElementById('modal-image');
+  if (modalImg && article.image) {
+    const src = imageUrl(article.image);
+    if (modalImg.getAttribute('src') !== src) modalImg.src = src;
+    modalImg.style.display = 'block';
+  } else if (modalImg) {
+    modalImg.style.display = 'none';
+  }
+
+  const modalBody = document.getElementById('modal-body-content');
+  if (modalBody) {
+    if (showTranslated) {
+      //bản dịch: các đoạn đã escape + dòng ghi chú dịch tự động
+      modalBody.innerHTML = translated.paragraphs.map(text => `<p>${escapeHtml(text)}</p>`).join('') +
+        `<div class="translation-indicator"><i class="fa-solid fa-circle-check"></i> Bài viết đã được dịch tự động bởi VNEWS AI Translation</div>`;
+    } else if (contentStatus === 'loading') {
+      modalBody.innerHTML = '<p>Đang tải toàn văn bài viết...</p>';
+    } else if (contentStatus === 'error' && !article.content) {
+      //tải toàn văn lỗi => hiện sapo + nút tải lại + link bài gốc
+      const link = /^https?:/i.test(article.link || '') ? article.link : '';
+      modalBody.innerHTML = `
+        <p>${escapeHtml(article.sapo || '')}</p>
+        <div class="reader-content-error">
+          <p><i class="fa-solid fa-triangle-exclamation"></i> Không tải được toàn văn bài viết.</p>
+          <div class="reader-content-error-actions">
+            <button type="button" class="reader-retry-btn" data-reader-retry="content">
+              <i class="fa-solid fa-rotate-right"></i> Tải lại
+            </button>
+            ${link ? `<a href="${escapeAttribute(link)}" target="_blank" rel="noopener noreferrer">Đọc trên báo gốc <i class="fa-solid fa-arrow-up-right-from-square"></i></a>` : ''}
+          </div>
+        </div>
+      `;
+    } else {
+      //nội dung bài luôn đi qua safeHtml (DOMPurify)
+      modalBody.innerHTML = safeHtml(getReaderOriginalContent(article));
+    }
+  }
+
+  //ô chọn ngôn ngữ: đúng ngôn ngữ đang chọn, khóa lại khi đang dịch hoặc đang tải toàn văn
+  const translateSelect = document.getElementById('modal-translate-select');
+  if (translateSelect) {
+    translateSelect.value = lang;
+    translateSelect.disabled = translateStatus === 'loading' || contentStatus === 'loading';
+  }
+}
+
+//dòng báo phía trên tiêu đề: đang dịch / dịch lỗi
+function renderReaderStatus(reader) {
+  const statusEl = document.getElementById('reader-status');
+  if (!statusEl) return;
+  const langName = LANG_NAMES[reader.lang] || reader.lang;
+
+  if (reader.translateStatus === 'loading') {
+    statusEl.className = 'reader-status is-loading';
+    statusEl.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang dịch sang ${escapeHtml(langName)}...`;
+    statusEl.hidden = false;
+  } else if (reader.translateStatus === 'error') {
+    statusEl.className = 'reader-status is-error';
+    statusEl.innerHTML = `
+      <span><i class="fa-solid fa-triangle-exclamation"></i> Không dịch được bài viết sang ${escapeHtml(langName)}.</span>
+      <button type="button" class="reader-retry-btn" data-reader-retry="translate">
+        <i class="fa-solid fa-rotate-right"></i> Thử lại
+      </button>
+    `;
+    statusEl.hidden = false;
+  } else {
+    statusEl.hidden = true;
+    statusEl.innerHTML = '';
   }
 }
 
 async function loadFullArticle(article) {
+  store.dispatch(actions.requestArticleContent(article.id));
   try {
     const response = await fetch(`/api/article?url=${encodeURIComponent(article.link)}`);
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || 'Không thể lấy toàn văn');
-    Object.assign(article, result.article);
-    if (currentArticleData !== article) return;
-
-    // Cập nhật lại bản gốc sau khi tải được bài đầy đủ
-    currentOriginalContent = {
-      title: article.title,
-      sapo: article.sapo || '',
-      content: article.content || '<p>Bài viết chưa có nội dung toàn văn.</p>'
-    };
-
-    const modalTitle = document.getElementById('modal-title');
-    const modalSapo = document.getElementById('modal-sapo');
-    const modalBody = document.getElementById('modal-body-content');
-    const modalImg = document.getElementById('modal-image');
-    if (modalTitle) modalTitle.textContent = article.title;
-    if (modalSapo) modalSapo.textContent = article.sapo || '';
-    if (modalBody) modalBody.innerHTML = article.content ? safeHtml(article.content) : '<p>Bài viết chưa có nội dung toàn văn.</p>';
-    if (modalImg && article.image) {
-      modalImg.src = imageUrl(article.image);
-      modalImg.style.display = 'block';
-    }
-    showToast('Đã tải toàn văn bài viết');
+    //không sửa trực tiếp object tin RSS nữa, toàn văn được lưu trong store.reader
+    store.dispatch(actions.receiveArticleContent(article.id, result.article));
   } catch (error) {
     console.error('Article crawling failed:', error);
-    showToast('Không thể tải toàn văn, đang hiển thị phần tóm tắt');
+    store.dispatch(actions.failArticleContent(article.id, error.message));
   }
 }
 
+//dịch 1 đoạn chữ, lỗi thì báo lỗi ra ngoài để hiện nút 'Thử lại'
 async function translateText(text, targetLang) {
   if (!text || !text.trim() || targetLang === 'vi') return text;
-  try {
-    const res = await fetch(`/api/translate?text=${encodeURIComponent(text)}&to=${encodeURIComponent(targetLang)}&from=vi`);
-    const json = await res.json();
-    if (json.ok && json.translatedText) return json.translatedText;
-  } catch (err) {
-    console.warn('Translate error:', err);
-  }
-  return text;
+  const res = await fetch(`/api/translate?text=${encodeURIComponent(text)}&to=${encodeURIComponent(targetLang)}&from=vi`);
+  const json = await res.json();
+  if (!res.ok || !json.ok) throw new Error(json.error || 'Không dịch được');
+  return json.translatedText || text;
 }
 
 async function translateModalArticle(targetLang) {
-  if (!currentOriginalContent) return;
-  currentModalLang = targetLang;
+  const { article } = store.getState().reader;
+  if (!article) return;
 
-  const titleEl = document.getElementById('modal-title');
-  const sapoEl = document.getElementById('modal-sapo');
-  const bodyEl = document.getElementById('modal-body-content');
-
-  // Khôi phục bản gốc tiếng Việt
-  if (targetLang === 'vi') {
-    if (titleEl) titleEl.textContent = currentOriginalContent.title;
-    if (sapoEl) sapoEl.textContent = currentOriginalContent.sapo;
-    if (bodyEl) bodyEl.innerHTML = safeHtml(currentOriginalContent.content);
-    showToast('Đã chuyển về bản tin tiếng Việt gốc');
-    return;
-  }
-
-  showToast('Đang dịch bài viết sang ngôn ngữ mới...');
+  //đổi ngôn ngữ trong store, tiếng Việt thì dừng ở đây (tự hiện lại bản gốc)
+  store.dispatch(actions.changeReaderLang(targetLang));
+  if (targetLang === 'vi') return;
 
   try {
-    // Dịch tiêu đề
-    const translatedTitlePromise = translateText(currentOriginalContent.title, targetLang);
+    //lấy các đoạn văn bằng DOMParser: không chạy script / onerror trong nội dung bài
+    const doc = new DOMParser().parseFromString(getReaderOriginalContent(article), 'text/html');
+    const paragraphs = Array.from(doc.querySelectorAll('p'))
+      .map(p => p.textContent.trim())
+      .filter(Boolean)
+      //giới hạn dịch tối đa 5 đoạn đầu tiên để bảo đảm tốc độ và quota API
+      .slice(0, 5);
 
-    // Dịch sapo
-    const translatedSapoPromise = currentOriginalContent.sapo ? translateText(currentOriginalContent.sapo, targetLang) : Promise.resolve('');
-
-    // Dịch các đoạn văn bản trong phần thân bài
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = currentOriginalContent.content;
-    const paragraphs = Array.from(tempDiv.querySelectorAll('p')).filter(p => p.textContent.trim().length > 0);
-
-    // Giới hạn dịch tối đa 5 đoạn đầu tiên để bảo đảm tốc độ và quota API
-    const paragraphsToTranslate = paragraphs.slice(0, 5);
-    const translatedParagraphsPromises = paragraphsToTranslate.map(p => translateText(p.textContent.trim(), targetLang));
-
-    const [transTitle, transSapo, ...transParas] = await Promise.all([
-      translatedTitlePromise,
-      translatedSapoPromise,
-      ...translatedParagraphsPromises
+    //dịch tiêu đề, sapo và các đoạn cùng lúc
+    const [title, sapo, ...translatedParagraphs] = await Promise.all([
+      translateText(article.title || '', targetLang),
+      translateText(article.sapo || '', targetLang),
+      ...paragraphs.map(text => translateText(text, targetLang))
     ]);
 
-    // Kiểm tra nếu người dùng chưa đổi ngôn ngữ khác trong khi chờ
-    if (currentModalLang !== targetLang) return;
-
-    if (titleEl) titleEl.textContent = transTitle;
-    if (sapoEl) sapoEl.textContent = transSapo;
-
-    if (bodyEl && transParas.length > 0) {
-      bodyEl.innerHTML = transParas.map(text => `<p>${escapeHtml(text)}</p>`).join('') + 
-        `<div class="translation-indicator"><i class="fa-solid fa-circle-check"></i> Bài viết đã được dịch tự động bởi VNEWS AI Translation</div>`;
-    }
-
-    showToast('Bản dịch đã sẵn sàng!');
+    //reducer tự bỏ qua nếu người dùng đã đổi bài / đổi ngôn ngữ trong lúc chờ
+    store.dispatch(actions.receiveTranslation(article.id, targetLang, { title, sapo, paragraphs: translatedParagraphs }));
   } catch (error) {
     console.error('Translation failed:', error);
-    showToast('Không thể hoàn tất dịch thuật, vui lòng thử lại');
+    store.dispatch(actions.failTranslation(article.id, targetLang, error.message));
   }
 }
 
 function openReaderModalById(id) {
-  const { bookmarks, offline: offlineArticles } = store.getState();
+  const { bookmarks, offline: offlineArticles, history } = store.getState();
+  const rssArticles = store.getState().rss.items;
   const mockArticles = [
     NEWS_DATA.mainHero,
     NEWS_DATA.eMagazine,
@@ -1064,6 +1264,8 @@ function openReaderModalById(id) {
     offlineArticles.find(item => item.id === id) ||
     rssArticles.find(item => item.id === id) ||
     bookmarks.find(item => item.id === id) ||
+    //bài đã trôi khỏi RSS => lấy từ lịch sử (có link nên vẫn tải lại được toàn văn)
+    history.find(item => item.id === id) ||
     mockArticles.find(item => item.id === id);
 
   if (!article) {
@@ -1082,30 +1284,8 @@ function openReaderModalById(id) {
 }
 
 function closeReaderModal() {
-  const modal = document.getElementById('reader-modal');
-  if (!modal) return;
-
-  modal.classList.remove('active');
-
-  const readerCard = modal.querySelector('.reader-modal-card');
-
-  if (readerCard) {
-    readerCard.classList.remove('focus-mode');
-  }
-
-  const focusBtn = document.getElementById('focus-mode-btn');
-
-  if (focusBtn) {
-    focusBtn.innerHTML = `
-      <i class="fa-solid fa-book-open"></i>
-      <span>Chế độ đọc tập trung</span>
-    `;
-  }
-
-  document.body.style.overflow = '';
-  if ('speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
-  }
+  //ẩn cửa sổ, tắt chế độ tập trung, dừng giọng đọc => do renderReaderVisibility / renderFocusMode làm
+  store.dispatch(actions.closeReader());
 }
 
 // Quick modal TTS trigger với hỗ trợ đa ngôn ngữ
@@ -1121,7 +1301,7 @@ function playModalTTS() {
   const sapo = document.getElementById('modal-sapo').textContent;
 
   const utterance = new SpeechSynthesisUtterance(`${title}. ${sapo}`);
-  utterance.lang = LANG_TTS_MAP[currentModalLang] || 'vi-VN';
+  utterance.lang = LANG_TTS_MAP[store.getState().reader.lang] || 'vi-VN';
   utterance.rate = 1.0;
 
   window.speechSynthesis.speak(utterance);
@@ -1187,34 +1367,171 @@ function initNewsletter() {
    ========================================================================== */
 function initSearch() {
   const searchInput = document.getElementById('quick-search-input');
-  if (!searchInput) return;
+  const suggestBox = document.getElementById('search-suggest');
+  if (!searchInput || !suggestBox) return;
+
+  //vẽ lại gợi ý khi từ khóa, tin RSS, bài đã lưu hoặc lịch sử đọc thay đổi
+  //(vd RSS tự làm mới 5 phút trong lúc đang gõ => gợi ý tự cập nhật)
+  let prevState = store.getState();
+  store.subscribe(() => {
+    const state = store.getState();
+    if (state.search !== prevState.search || state.rss.items !== prevState.rss.items ||
+        state.bookmarks !== prevState.bookmarks || state.offline !== prevState.offline ||
+        state.history !== prevState.history) {
+      renderSearchResults();
+    }
+    prevState = state;
+  });
+
+  //gõ tới đâu tìm tới đó
+  searchInput.addEventListener('input', () => {
+    store.dispatch(actions.changeSearchQuery(searchInput.value));
+  });
+
+  //bấm lại vào ô tìm => hiện lại gợi ý của từ khóa đang có
+  searchInput.addEventListener('focus', renderSearchResults);
+
+  //bấm ra ngoài => ẩn gợi ý nhưng giữ nguyên từ khóa
+  searchInput.addEventListener('blur', () => hideSearchResults());
 
   searchInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      const keyword = searchInput.value.trim().toLowerCase();
-      if (!keyword) return;
+    const { items } = selectSearchResults(store.getState());
 
-      // Search across our database
-      const allNews = [
-        NEWS_DATA.mainHero,
-        ...NEWS_DATA.subHeroes,
-        ...NEWS_DATA.businessNews,
-        NEWS_DATA.eMagazine
-      ];
-
-      const matched = allNews.find(item =>
-        item.title.toLowerCase().includes(keyword) ||
-        (item.sapo && item.sapo.toLowerCase().includes(keyword))
-      );
-
-      if (matched) {
-        openReaderModal(matched);
-        showToast(`Tìm thấy bài viết liên quan đến "${keyword}"`);
-      } else {
-        showToast(`Không tìm thấy bài báo nào khớp với "${keyword}"`);
-      }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      //chặn con trỏ nhảy về đầu / cuối ô
+      e.preventDefault();
+      store.dispatch(actions.moveSearchActive(e.key === 'ArrowDown' ? 1 : -1, items.length));
+    } else if (e.key === 'Enter') {
+      //Enter => mở bài đang chọn, chưa chọn thì mở bài đầu tiên
+      const target = items[store.getState().search.activeIndex] || items[0];
+      if (target) openSearchResult(target.id);
+    } else if (e.key === 'Escape') {
+      //Esc => xóa từ khóa và đóng gợi ý
+      searchInput.value = '';
+      store.dispatch(actions.clearSearch());
+      searchInput.blur();
     }
   });
+
+  //bấm vào 1 gợi ý => mở bài
+  //dùng mousedown thay cho click vì click chạy sau blur, lúc đó gợi ý đã bị ẩn
+  suggestBox.addEventListener('mousedown', (e) => {
+    const itemEl = e.target.closest('[data-search-id]');
+    if (!itemEl) return;
+    e.preventDefault();
+    openSearchResult(itemEl.dataset.searchId);
+  });
+}
+
+function openSearchResult(id) {
+  const searchInput = document.getElementById('quick-search-input');
+  //xóa ô tìm trước rồi mới mở bài
+  if (searchInput) {
+    searchInput.value = '';
+    searchInput.blur();
+  }
+  store.dispatch(actions.clearSearch());
+  openReaderModalById(id);
+}
+
+function hideSearchResults() {
+  const searchInput = document.getElementById('quick-search-input');
+  const suggestBox = document.getElementById('search-suggest');
+  if (suggestBox) suggestBox.hidden = true;
+  if (searchInput) {
+    searchInput.setAttribute('aria-expanded', 'false');
+    searchInput.removeAttribute('aria-activedescendant');
+  }
+}
+
+function renderSearchResults() {
+  const searchInput = document.getElementById('quick-search-input');
+  const suggestBox = document.getElementById('search-suggest');
+  if (!searchInput || !suggestBox) return;
+
+  const state = store.getState();
+  const { words, items, total } = selectSearchResults(state);
+
+  //ô tìm không được chọn hoặc từ khóa quá ngắn => ẩn gợi ý
+  if (document.activeElement !== searchInput || words.join(' ').length < SEARCH_MIN_LENGTH) {
+    hideSearchResults();
+    return;
+  }
+
+  const { activeIndex } = state.search;
+
+  if (!items.length) {
+    //không có kết quả => báo ngay trong khung gợi ý (toast đang bị tắt)
+    suggestBox.innerHTML = `<div class="search-suggest-empty">Không tìm thấy bài báo nào khớp với "${escapeHtml(state.search.query.trim())}"</div>`;
+  } else {
+    suggestBox.innerHTML = items.map((item, index) => {
+      const isSaved = selectors.isBookmarked(state, item.id) || selectors.isOffline(state, item.id);
+      //đã lưu thì hiện nhãn 'Đã lưu', chưa lưu nhưng đã đọc thì hiện 'Đã đọc'
+      const isRead = !isSaved && selectors.isRead(state, item.id);
+      return `
+        <div class="search-suggest-item${index === activeIndex ? ' is-active' : ''}" id="search-option-${index}"
+          role="option" aria-selected="${index === activeIndex}" data-search-id="${escapeAttribute(item.id)}">
+          <div class="search-suggest-title">${highlightSearchMatch(item.title, words)}</div>
+          <div class="search-suggest-meta">
+            <span>${escapeHtml(item.source || item.category || 'Tin tức')}</span>
+            ${isSaved ? '<span class="search-suggest-badge"><i class="fa-solid fa-bookmark"></i> Đã lưu</span>' : ''}
+            ${isRead ? '<span class="search-suggest-badge is-read"><i class="fa-solid fa-clock-rotate-left"></i> Đã đọc</span>' : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    //nhiều hơn 8 kết quả => gợi ý gõ thêm từ
+    if (total > items.length) {
+      suggestBox.innerHTML += `<div class="search-suggest-more">Đang hiện ${items.length}/${total} kết quả, gõ thêm từ để thu hẹp</div>`;
+    }
+  }
+
+  suggestBox.hidden = false;
+  searchInput.setAttribute('aria-expanded', 'true');
+
+  //có bài đang chọn bằng phím => báo cho trình đọc màn hình và cuộn tới bài đó
+  const activeEl = suggestBox.querySelector('.is-active');
+  if (activeEl) {
+    searchInput.setAttribute('aria-activedescendant', activeEl.id);
+    activeEl.scrollIntoView({ block: 'nearest' });
+  } else {
+    searchInput.removeAttribute('aria-activedescendant');
+  }
+}
+
+//tô đậm các từ khớp trong tiêu đề, so sánh không dấu nhưng hiển thị chữ gốc có dấu
+function highlightSearchMatch(title, words) {
+  const chars = Array.from(String(title || '').normalize('NFC'));
+  //normalizeSearchText giữ nguyên số ký tự => vị trí trong chuỗi không dấu = vị trí trong tiêu đề gốc
+  const plain = normalizeSearchText(chars.join(''));
+  const marked = new Array(chars.length).fill(false);
+
+  //đánh dấu mọi chỗ xuất hiện của từng từ
+  words.forEach(word => {
+    let from = 0;
+    let index = plain.indexOf(word, from);
+    while (index !== -1) {
+      for (let i = index; i < index + word.length; i++) marked[i] = true;
+      from = index + word.length;
+      index = plain.indexOf(word, from);
+    }
+  });
+
+  //ghép lại thành HTML, gom các ký tự liền nhau cùng trạng thái vào 1 thẻ <mark>
+  let html = '';
+  let run = '';
+  let runMarked = false;
+  chars.forEach((char, i) => {
+    if (marked[i] !== runMarked && run) {
+      html += runMarked ? `<mark>${escapeHtml(run)}</mark>` : escapeHtml(run);
+      run = '';
+    }
+    runMarked = marked[i];
+    run += char;
+  });
+  if (run) html += runMarked ? `<mark>${escapeHtml(run)}</mark>` : escapeHtml(run);
+  return html;
 }
 
 /* ==========================================================================
@@ -1230,7 +1547,7 @@ function initCategoryNavigation() {
       const category = rssCategoryMap[label];
       if (category) {
         e.preventDefault();
-        rssCategory = category;
+        store.dispatch(actions.changeRssCategory(category));
         loadRssFeed(false);
       }
     });
@@ -1252,6 +1569,14 @@ function showToast(message) {
 const DEFAULT_LOCATION = { lat: 10.8231, lon: 106.6297, city: 'TP.HCM' };
 
 function initWeather() {
+  //vẽ lại widget mỗi khi phần weather trong store thay đổi
+  let prevWeather = store.getState().weather;
+  store.subscribe(() => {
+    const weather = store.getState().weather;
+    if (weather !== prevWeather) renderWeather(weather);
+    prevWeather = weather;
+  });
+
   if (!navigator.geolocation) {
     //nếu trình duyệt không hỗ trợ định vị => gọi tới vị trí mặc định
     loadWeather(DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lon, DEFAULT_LOCATION.city);
@@ -1272,6 +1597,9 @@ function initWeather() {
 }
 
 async function loadWeather(lat, lon, city) {
+  //báo cho store biết đang bắt đầu tải
+  store.dispatch(actions.requestWeather(city));
+
   //ghép URL có lat, lon
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
               `&current=temperature_2m,weather_code&timezone=auto`;
@@ -1287,13 +1615,14 @@ async function loadWeather(lat, lon, city) {
     const code = data.current.weather_code;
 
     console.log('Thời tiết: ', city, temp, code); //kiểm tra trong log xem lấy được local và temp chưa
-    renderWeather(city, temp, code);
 
-    
+    //lưu dữ liệu vào store => subscribe ở initWeather sẽ tự gọi renderWeather
+    store.dispatch(actions.receiveWeather({ city, temp, code }));
   } catch (error) {
     //báo lỗi
     console.error('Weather failed: ', error);
-    document.getElementById('weather-desc').textContent = 'Không tải được';
+    //lưu lỗi vào store => renderWeather sẽ hiện 'Không tải được'
+    store.dispatch(actions.failWeather(error.message));
   }
 }
 
@@ -1308,16 +1637,26 @@ function getWeatherIcon(code) {
   return { text: 'Không rõ', icon: 'fa-cloud' };
 }
 
-function renderWeather(city, temp, code) {
-  const info = getWeatherIcon(code);
-
+function renderWeather(weather) {
   const cityEl = document.getElementById('weather-city');
   const tempEl = document.getElementById('weather-temp');
   const descEl = document.getElementById('weather-desc');
   const iconEl = document.getElementById('weather-icon');
 
-  if (cityEl) cityEl.textContent = city;
-  if (tempEl) tempEl.textContent = Math.round(temp) + '°C';
+  //đang tải => giữ nguyên giao diện mặc định trong index.html (icon xoay, 'Đang Tải')
+  if (weather.status === 'loading') return;
+
+  //lỗi => chỉ báo không tải được
+  if (weather.status === 'error') {
+    if (descEl) descEl.textContent = 'Không tải được';
+    return;
+  }
+
+  //thành công => lấy dữ liệu từ store ra để hiển thị
+  const info = getWeatherIcon(weather.code);
+
+  if (cityEl) cityEl.textContent = weather.city;
+  if (tempEl) tempEl.textContent = Math.round(weather.temp) + '°C';
   if (descEl) descEl.textContent = info.text;
   if (iconEl) iconEl.className = 'fa-solid ' + info.icon;
 }
@@ -1344,12 +1683,15 @@ function updateOfflineButtonState(articleId) {
 }
 
 function saveArticleOffline() {
-  if (!currentArticleData) {
+  //bài đang mở lấy từ store
+  const currentArticle = store.getState().reader.article;
+
+  if (!currentArticle) {
     showToast('Chưa có bài viết được chọn');
     return;
   }
 
-  const articleId = currentArticleData.id;
+  const articleId = currentArticle.id;
 
   if (selectors.isOffline(store.getState(), articleId)) {
     store.dispatch(actions.removeOffline(articleId));
@@ -1360,14 +1702,14 @@ function saveArticleOffline() {
   //thu thập nội dung đầy đủ hiện tại
   const offlineItem = {
     id: articleId,
-    title: document.getElementById('modal-title')?.textContent || currentArticleData.title,
-    sapo: document.getElementById('modal-sapo')?.textContent || currentArticleData.sapo,
-    content: document.getElementById('modal-body-content')?.innerHTML || currentArticleData.content,
-    category: document.getElementById('modal-cat-tag')?.textContent || currentArticleData.category,
-    image: currentArticleData.image || '',
-    publishedAt: document.getElementById('modal-date')?.textContent || currentArticleData.publishedAt,
-    readTime: document.getElementById('modal-read-time')?.textContent || currentArticleData.readTime,
-    author: { name: document.getElementById('modal-author')?.textContent || currentArticleData.author?.name },
+    title: document.getElementById('modal-title')?.textContent || currentArticle.title,
+    sapo: document.getElementById('modal-sapo')?.textContent || currentArticle.sapo,
+    content: document.getElementById('modal-body-content')?.innerHTML || currentArticle.content,
+    category: document.getElementById('modal-cat-tag')?.textContent || currentArticle.category,
+    image: currentArticle.image || '',
+    publishedAt: document.getElementById('modal-date')?.textContent || currentArticle.publishedAt,
+    readTime: document.getElementById('modal-read-time')?.textContent || currentArticle.readTime,
+    author: { name: document.getElementById('modal-author')?.textContent || currentArticle.author?.name },
     savedOfflineAt: new Date().toISOString()
   };
 
@@ -1377,7 +1719,10 @@ function saveArticleOffline() {
 }
 
 function exportArticleToPDF() {
-  if (!currentArticleData) {
+  //bài đang mở lấy từ store
+  const currentArticle = store.getState().reader.article;
+
+  if (!currentArticle) {
     showToast('Không có bài viết nào đang mở');
     return;
   }
@@ -1440,6 +1785,25 @@ function initFinanceWidget() {
     });
   }
 
+  //bấm nút 'Thử lại' khi tải lỗi
+  const statusEl = document.getElementById('finance-status');
+  if (statusEl) {
+    statusEl.addEventListener('click', (e) => {
+      if (e.target.closest('[data-finance-retry]')) fetchFinanceData();
+    });
+  }
+
+  //vẽ lại khi store.finance thay đổi
+  let prevFinance = store.getState().finance;
+  store.subscribe(() => {
+    const finance = store.getState().finance;
+    if (finance === prevFinance) return;
+    //chỉ vẽ lại số liệu khi có số liệu mới
+    if (finance.data && finance.data !== prevFinance.data) renderFinanceUI(finance.data);
+    renderFinanceStatus(finance);
+    prevFinance = finance;
+  });
+
   // Tải dữ liệu ban đầu và hẹn giờ cập nhật mỗi 5 phút
   fetchFinanceData();
   setInterval(fetchFinanceData, 5 * 60 * 1000);
@@ -1462,16 +1826,52 @@ function closeFinanceModal() {
 }
 
 async function fetchFinanceData() {
+  //báo store đang tải => dòng trạng thái hiện 'Đang cập nhật...'
+  store.dispatch(actions.requestFinance());
   try {
     const res = await fetch('/api/finance');
-    if (!res.ok) throw new Error('HTTP ' + res.status);
     const result = await res.json();
-    if (result.ok && result.data) {
-      renderFinanceUI(result.data);
-    }
+    if (!res.ok || !result.ok || !result.data) throw new Error(result.error || 'HTTP ' + res.status);
+    store.dispatch(actions.receiveFinance(result.data));
   } catch (err) {
     console.warn('Finance data load failed:', err);
+    store.dispatch(actions.failFinance(err.message));
   }
+}
+
+//dòng trạng thái trong bảng chi tiết: giờ cập nhật + nhãn dữ liệu / đang tải / lỗi
+function renderFinanceStatus(finance) {
+  const statusEl = document.getElementById('finance-status');
+  if (!statusEl) return;
+  const { status, data } = finance;
+  const time = data && data.updatedAt ? escapeHtml(data.updatedAt) : '';
+
+  if (status === 'loading') {
+    statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang cập nhật...';
+  } else if (status === 'error') {
+    //lỗi => giữ số liệu cũ, báo đang hiện số liệu lúc nào
+    const shown = time ? `đang hiện số liệu lúc ${time}` : 'đang hiện số liệu mẫu có sẵn';
+    statusEl.innerHTML = `
+      <i class="fa-solid fa-triangle-exclamation"></i> Không cập nhật được, ${shown}
+      <button type="button" class="reader-retry-btn" data-finance-retry>
+        <i class="fa-solid fa-rotate-right"></i> Thử lại
+      </button>
+    `;
+  } else if (status === 'success' && data) {
+    //isRealTime = false => server không lấy được nguồn nào, đang trả số liệu mẫu
+    const label = data.isRealTime
+      ? '<span class="finance-data-label is-live">Dữ liệu trực tuyến</span>'
+      : '<span class="finance-data-label is-sample">Dữ liệu mẫu</span>';
+    statusEl.innerHTML = `<i class="fa-regular fa-clock"></i> Cập nhật lúc: <span id="finance-update-time">${time || '--:--'}</span> • ${label}`;
+  }
+  statusEl.classList.toggle('is-error', status === 'error');
+}
+
+//đổi class up / down theo status server trả về (trước đây luôn là up)
+function setFinanceTrend(el, status) {
+  if (!el) return;
+  el.classList.toggle('up', status !== 'down');
+  el.classList.toggle('down', status === 'down');
 }
 
 function renderFinanceUI(data) {
@@ -1488,9 +1888,25 @@ function renderFinanceUI(data) {
   if (valGold && data.gold_sjc) valGold.textContent = data.gold_sjc.sell;
   if (valUsd && data.usd_vnd) valUsd.textContent = data.usd_vnd.rate;
 
-  // 2. Cập nhật nội dung Popup chi tiết
-  const timeEl = document.getElementById('finance-update-time');
-  if (timeEl && data.updatedAt) timeEl.textContent = data.updatedAt;
+  //màu và mũi tên tăng / giảm trên ticker
+  const tickerVnindex = document.getElementById('ticker-vnindex');
+  if (data.vnindex) {
+    setFinanceTrend(tickerVnindex, data.vnindex.status);
+    const icon = tickerVnindex?.querySelector('i');
+    if (icon) icon.className = data.vnindex.status === 'down' ? 'fa-solid fa-arrow-trend-down' : 'fa-solid fa-arrow-trend-up';
+  }
+  if (data.gold_sjc) setFinanceTrend(document.getElementById('ticker-gold'), data.gold_sjc.status);
+  if (data.usd_vnd) setFinanceTrend(document.getElementById('ticker-usd'), data.usd_vnd.status);
+
+  // 2. Cập nhật nội dung Popup chi tiết (giờ cập nhật do renderFinanceStatus vẽ)
+  if (data.vnindex) {
+    setFinanceTrend(document.getElementById('modal-vnindex-val'), data.vnindex.status);
+    setFinanceTrend(document.getElementById('modal-vnindex-change'), data.vnindex.status);
+  }
+  if (data.vn30) {
+    setFinanceTrend(document.getElementById('modal-vn30-val'), data.vn30.status);
+    setFinanceTrend(document.getElementById('modal-vn30-change'), data.vn30.status);
+  }
 
   const modalVnindexVal = document.getElementById('modal-vnindex-val');
   const modalVnindexChange = document.getElementById('modal-vnindex-change');
