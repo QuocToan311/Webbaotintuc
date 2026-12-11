@@ -1,0 +1,12 @@
+{
+  "name": "vnews-24h",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VNEWS 24H news website and API server",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}

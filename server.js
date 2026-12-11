@@ -4,7 +4,7 @@ const path = require('path');
 const { URL } = require('url');
 const crypto = require('crypto');
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const CACHE_TTL = 5 * 60 * 1000;
 const REQUEST_TIMEOUT = 15000;
 
