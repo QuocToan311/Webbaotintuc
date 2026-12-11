@@ -2298,7 +2298,7 @@ img {
 }
 
 .action-pill-btn:hover {
-  background: var(--bg-surface-elevated);
+  background: var(--bg-elevated);
   border-color: var(--accent-crimson);
   color: var(--accent-crimson);
   transform: translateY(-1px);

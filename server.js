@@ -116,7 +116,8 @@ const MIME_TYPES = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
-  '.webp': 'image/webp'
+  '.webp': 'image/webp',
+  '.mp4': 'video/mp4'
 };
 
 function decodeXml(value = '') {
@@ -263,10 +264,27 @@ function sanitizeArticleHtml(html, baseUrl) {
 }
 
 function extractArticle(html, articleUrl) {
-  const title = stripTags((html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i) || [])[1])
-    || stripTags(getTag(html, 'title'));
-  const image = (html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/i) || [])[1] || '';
-  const description = (html.match(/<meta[^>]+(?:name|property)=["'](?:description|og:description)["'][^>]+content=["']([^"']+)/i) || [])[1] || '';
+  const rawTitle = (html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i) || [])[1];
+  const title = stripTags(decodeXml(rawTitle || '')) || stripTags(getTag(html, 'title'));
+  const rawImage = (html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/i) || [])[1] || '';
+  const rawDescription = (html.match(/<meta[^>]+(?:name|property)=["'](?:description|og:description)["'][^>]+content=["']([^"']+)/i) || [])[1] || '';
+  const publishedMatch = html.match(/<meta[^>]+(?:property|name)=["'](?:article:published_time|pubdate|publish-date)["'][^>]+content=["']([^"']+)/i)
+    || html.match(/<time[^>]+datetime=["']([^"']+)/i);
+  let publishedAt = new Date().toLocaleString('vi-VN');
+  if (publishedMatch && publishedMatch[1]) {
+    const parsedDate = new Date(publishedMatch[1]);
+    if (!Number.isNaN(parsedDate.getTime())) {
+      publishedAt = parsedDate.toLocaleString('vi-VN');
+    }
+  }
+  let image = '';
+  if (rawImage) {
+    try {
+      image = new URL(decodeXml(rawImage), articleUrl).href;
+    } catch {
+      image = '';
+    }
+  }
   const articleMatch = html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i);
   const body = articleMatch ? articleMatch[1] : html;
   const paragraphs = [...body.matchAll(/<(?:p|h2|h3|blockquote|figure)\b[^>]*>[\s\S]*?<\/(?:p|h2|h3|blockquote|figure)>/gi)]
@@ -274,11 +292,11 @@ function extractArticle(html, articleUrl) {
   const content = sanitizeArticleHtml(paragraphs || body.slice(0, 100000), articleUrl);
   return {
     title: title || 'Bài viết RSS',
-    sapo: stripTags(description),
-    image: image ? new URL(image, articleUrl).href : '',
+    sapo: stripTags(decodeXml(rawDescription)),
+    image,
     content,
     link: articleUrl,
-    publishedAt: new Date().toLocaleString('vi-VN'),
+    publishedAt,
     author: { name: 'Nguồn RSS' }
   };
 }

@@ -24,12 +24,15 @@ document.addEventListener('DOMContentLoaded', () => {
 let rssRequestController = null;
 
 const rssCategoryMap = {
+  'Trang chủ': 'home',
   'Thời sự': 'thoisu',
   'Kinh doanh': 'kinhdoanh',
   'Công nghệ AI': 'congnghe',
   'Thể thao': 'thethao',
   'Văn hóa & Đời sống': 'doisong'
 };
+
+let activeSubTagFilter = 'Tất cả';
 
 function initRssIntegration() {
   const sourceSelect = document.getElementById('rss-source-select');
@@ -196,13 +199,18 @@ function renderRssNews() {
   }
   const grid = document.getElementById('rss-news-grid');
   if (grid) {
-    grid.innerHTML = visible.map(article => `
-      <article class="news-card" data-rss-id="${escapeAttribute(article.id)}">
-        <div class="card-media"><span class="category-tag blue">${escapeHtml(article.category)}</span><img src="${escapeAttribute(imageUrl(article.image || fallbackImage(article)))}" alt="${escapeAttribute(article.title)}" loading="lazy" onerror="this.onerror=null;this.src='https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=800&auto=format&fit=crop&q=80'"></div>
-        <div class="card-body"><h3 class="card-title">${escapeHtml(article.title)}</h3><p class="card-sapo">${escapeHtml(article.sapo || '')}</p><div class="card-meta"><span>${escapeHtml(article.publishedAt)}</span><span>${escapeHtml(article.source || '')}</span></div></div>
-      </article>
-    `).join('');
-    grid.querySelectorAll('[data-rss-id]').forEach(card => card.addEventListener('click', () => openReaderModal(findRssArticle(card.dataset.rssId))));
+    const gridArticles = filterBySubTag(visible, activeSubTagFilter);
+    if (!gridArticles.length) {
+      grid.innerHTML = `<p style="grid-column: 1 / -1; color: var(--text-muted); padding: 1.5rem 0;">Không có bài viết nào phù hợp với bộ lọc "${escapeHtml(activeSubTagFilter)}".</p>`;
+    } else {
+      grid.innerHTML = gridArticles.map(article => `
+        <article class="news-card" data-rss-id="${escapeAttribute(article.id)}">
+          <div class="card-media"><span class="category-tag blue">${escapeHtml(article.category)}</span><img src="${escapeAttribute(imageUrl(article.image || fallbackImage(article)))}" alt="${escapeAttribute(article.title)}" loading="lazy" onerror="this.onerror=null;this.src='https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=800&auto=format&fit=crop&q=80'"></div>
+          <div class="card-body"><h3 class="card-title">${escapeHtml(article.title)}</h3><p class="card-sapo">${escapeHtml(article.sapo || '')}</p><div class="card-meta"><span>${escapeHtml(article.publishedAt)}</span><span>${escapeHtml(article.source || '')}</span></div></div>
+        </article>
+      `).join('');
+      grid.querySelectorAll('[data-rss-id]').forEach(card => card.addEventListener('click', () => openReaderModal(findRssArticle(card.dataset.rssId))));
+    }
   }
   const loadMoreBtn = document.getElementById('rss-load-more-btn');
   const statusEl = document.getElementById('load-more-status');
@@ -225,6 +233,20 @@ function markReadArticles() {
   const state = store.getState();
   document.querySelectorAll('[data-rss-id]').forEach(el => {
     el.classList.toggle('is-read', selectors.isRead(state, el.dataset.rssId));
+  });
+}
+
+function filterBySubTag(articles, tag) {
+  if (!tag || tag === 'Tất cả') return articles;
+  const keywordMap = {
+    'Tài chính': ['tai chinh', 'ngan hang', 'chung khoan', 'vn-index', 'lai suat', 'gia vang', 'usd', 'ty gia', 'tien'],
+    'Bất động sản': ['bat dong san', 'nha o', 'chung cu', 'dat đai', 'dat dai', 'du an', 'do thi'],
+    'Khởi nghiệp': ['khoi nghiep', 'startup', 'doi moi', 'cong nghe', 'ai', 'doanh nghiep']
+  };
+  const keywords = keywordMap[tag] || [normalizeSearchText(tag)];
+  return articles.filter(item => {
+    const text = normalizeSearchText(`${item.title || ''} ${item.sapo || ''} ${item.category || ''}`);
+    return keywords.some(kw => text.includes(kw));
   });
 }
 
@@ -311,29 +333,48 @@ function initTicker() {
   const tickerText = document.getElementById('ticker-text');
   const btnPrev = document.getElementById('ticker-prev');
   const btnNext = document.getElementById('ticker-next');
-  if (!tickerText || !NEWS_DATA.breakingNews.length) return;
+  if (!tickerText) return;
 
   let currentIndex = 0;
   let intervalId = null;
 
+  function getTickerItems() {
+    const rssItems = store.getState().rss.items;
+    if (rssItems && rssItems.length > 0) {
+      return rssItems.slice(0, 8);
+    }
+    return NEWS_DATA.breakingNews.map((title, idx) => ({
+      id: idx === 0 ? 'hero-01' : `sub-0${(idx % 2) + 1}`,
+      title
+    }));
+  }
+
   function showNews(index) {
+    const items = getTickerItems();
+    if (!items.length) return;
+    const safeIndex = ((index % items.length) + items.length) % items.length;
+    currentIndex = safeIndex;
+    const item = items[safeIndex];
     tickerText.style.opacity = '0';
     tickerText.style.transform = 'translateY(10px)';
     setTimeout(() => {
-      tickerText.textContent = NEWS_DATA.breakingNews[index];
+      tickerText.textContent = item.title;
+      tickerText.dataset.tickerId = item.id || '';
       tickerText.style.opacity = '1';
       tickerText.style.transform = 'translateY(0)';
-    }, 200);
+    }, 180);
   }
 
   function nextNews() {
-    currentIndex = (currentIndex + 1) % NEWS_DATA.breakingNews.length;
-    showNews(currentIndex);
+    const items = getTickerItems();
+    if (!items.length) return;
+    showNews((currentIndex + 1) % items.length);
   }
 
   function prevNews() {
-    currentIndex = (currentIndex - 1 + NEWS_DATA.breakingNews.length) % NEWS_DATA.breakingNews.length;
-    showNews(currentIndex);
+    const items = getTickerItems();
+    if (!items.length) return;
+    showNews((currentIndex - 1 + items.length) % items.length);
   }
 
   function startAutoPlay() {
@@ -344,6 +385,13 @@ function initTicker() {
   function stopAutoPlay() {
     if (intervalId) clearInterval(intervalId);
   }
+
+  tickerText.addEventListener('click', (e) => {
+    e.preventDefault();
+    const id = tickerText.dataset.tickerId;
+    if (id) openReaderModalById(id);
+    else openReaderModalById('hero-01');
+  });
 
   showNews(0);
   startAutoPlay();
@@ -1288,24 +1336,49 @@ function closeReaderModal() {
   store.dispatch(actions.closeReader());
 }
 
-// Quick modal TTS trigger với hỗ trợ đa ngôn ngữ
+// Quick modal TTS trigger với hỗ trợ đa ngôn ngữ (đọc tiêu đề, sapo và nội dung bài viết)
 function playModalTTS() {
   if (!('speechSynthesis' in window)) {
-    showToast('Trình duyệt không hỗ trợ phát giọng nói');
     return;
   }
 
   window.speechSynthesis.cancel();
 
-  const title = document.getElementById('modal-title').textContent;
-  const sapo = document.getElementById('modal-sapo').textContent;
+  const title = document.getElementById('modal-title')?.textContent?.trim() || '';
+  const sapo = document.getElementById('modal-sapo')?.textContent?.trim() || '';
+  const bodyEl = document.getElementById('modal-body-content');
+  const bodyText = bodyEl
+    ? Array.from(bodyEl.querySelectorAll('p, h2, h3, blockquote'))
+        .map(el => el.textContent.trim())
+        .filter(Boolean)
+        .join('. ')
+    : '';
 
-  const utterance = new SpeechSynthesisUtterance(`${title}. ${sapo}`);
+  const fullText = [title, sapo, bodyText].filter(Boolean).join('. ');
+  if (!fullText) return;
+
+  const utterance = new SpeechSynthesisUtterance(fullText);
   utterance.lang = LANG_TTS_MAP[store.getState().reader.lang] || 'vi-VN';
   utterance.rate = 1.0;
 
   window.speechSynthesis.speak(utterance);
-  showToast(`Đang phát giọng đọc AI (${utterance.lang})...`);
+}
+
+function shareCurrentArticle() {
+  const article = store.getState().reader.article;
+  const shareUrl = article?.link || window.location.href;
+  const shareBtn = document.getElementById('modal-share-btn');
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(shareUrl).catch(() => {});
+  }
+
+  if (shareBtn) {
+    shareBtn.innerHTML = '<i class="fa-solid fa-check"></i>';
+    setTimeout(() => {
+      shareBtn.innerHTML = '<i class="fa-solid fa-share-nodes"></i>';
+    }, 1500);
+  }
 }
 
 /* ==========================================================================
@@ -1547,9 +1620,25 @@ function initCategoryNavigation() {
       const category = rssCategoryMap[label];
       if (category) {
         e.preventDefault();
+        activeSubTagFilter = 'Tất cả';
+        document.querySelectorAll('.sub-tag-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.textContent.trim() === 'Tất cả');
+        });
         store.dispatch(actions.changeRssCategory(category));
+        showRssSkeletonLoading();
         loadRssFeed(false);
       }
+    });
+  });
+
+  // Lọc nhanh theo tag trong khu vực Tin chính
+  const subTagBtns = document.querySelectorAll('.sub-tag-btn');
+  subTagBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      subTagBtns.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      activeSubTagFilter = btn.textContent.trim();
+      renderRssNews();
     });
   });
 }
@@ -1699,17 +1788,18 @@ function saveArticleOffline() {
     return;
   }
 
-  //thu thập nội dung đầy đủ hiện tại
+  // Luôn lưu bản gốc tiếng Việt sạch (tránh lưu nhầm bản dịch hoặc trạng thái đang tải)
   const offlineItem = {
     id: articleId,
-    title: document.getElementById('modal-title')?.textContent || currentArticle.title,
-    sapo: document.getElementById('modal-sapo')?.textContent || currentArticle.sapo,
-    content: document.getElementById('modal-body-content')?.innerHTML || currentArticle.content,
-    category: document.getElementById('modal-cat-tag')?.textContent || currentArticle.category,
+    title: currentArticle.title || '',
+    sapo: currentArticle.sapo || '',
+    content: currentArticle.content ? safeHtml(currentArticle.content) : '',
+    category: currentArticle.category || 'Tin tức',
     image: currentArticle.image || '',
-    publishedAt: document.getElementById('modal-date')?.textContent || currentArticle.publishedAt,
-    readTime: document.getElementById('modal-read-time')?.textContent || currentArticle.readTime,
-    author: { name: document.getElementById('modal-author')?.textContent || currentArticle.author?.name },
+    link: currentArticle.link || '',
+    publishedAt: currentArticle.publishedAt || '',
+    readTime: currentArticle.readTime || '3 phút đọc',
+    author: { name: currentArticle.author?.name || 'Ban Biên Tập VNews' },
     savedOfflineAt: new Date().toISOString()
   };
 
@@ -1924,18 +2014,81 @@ function renderFinanceUI(data) {
 
   const goldSjcBuy = document.getElementById('modal-gold-sjc-buy');
   const goldSjcSell = document.getElementById('modal-gold-sjc-sell');
+  const goldSjcChange = document.getElementById('modal-gold-sjc-change');
   if (goldSjcBuy && data.gold_sjc) goldSjcBuy.textContent = data.gold_sjc.buy;
   if (goldSjcSell && data.gold_sjc) goldSjcSell.textContent = data.gold_sjc.sell;
+  if (goldSjcChange && data.gold_sjc && typeof data.gold_sjc.change === 'number') {
+    const isDown = data.gold_sjc.status === 'down' || data.gold_sjc.change < 0;
+    const sign = data.gold_sjc.change > 0 ? '+' : '';
+    goldSjcChange.innerHTML = `<span class="status-tag ${isDown ? 'down' : 'up'}"><i class="fa-solid ${isDown ? 'fa-arrow-down' : 'fa-arrow-up'}"></i> ${sign}${data.gold_sjc.change} tr</span>`;
+  }
 
   const goldRingBuy = document.getElementById('modal-gold-ring-buy');
   const goldRingSell = document.getElementById('modal-gold-ring-sell');
+  const goldRingChange = document.getElementById('modal-gold-ring-change');
   if (goldRingBuy && data.gold_ring) goldRingBuy.textContent = data.gold_ring.buy;
   if (goldRingSell && data.gold_ring) goldRingSell.textContent = data.gold_ring.sell;
+  if (goldRingChange && data.gold_ring && typeof data.gold_ring.change === 'number') {
+    const isDown = data.gold_ring.status === 'down' || data.gold_ring.change < 0;
+    const sign = data.gold_ring.change > 0 ? '+' : '';
+    goldRingChange.innerHTML = `<span class="status-tag ${isDown ? 'down' : 'up'}"><i class="fa-solid ${isDown ? 'fa-arrow-down' : 'fa-arrow-up'}"></i> ${sign}${data.gold_ring.change} tr</span>`;
+  }
 
   const usdRate = document.getElementById('modal-usd-rate');
+  const usdChange = document.getElementById('modal-usd-change');
   const eurRate = document.getElementById('modal-eur-rate');
+  const eurChange = document.getElementById('modal-eur-change');
   if (usdRate && data.usd_vnd) usdRate.textContent = data.usd_vnd.rate + ' VND';
+  if (usdChange && data.usd_vnd && typeof data.usd_vnd.change === 'number') {
+    const isDown = data.usd_vnd.status === 'down' || data.usd_vnd.change < 0;
+    const sign = data.usd_vnd.change > 0 ? '+' : '';
+    usdChange.innerHTML = `<span class="status-tag ${isDown ? 'down' : 'up'}"><i class="fa-solid ${isDown ? 'fa-arrow-down' : 'fa-arrow-up'}"></i> ${sign}${data.usd_vnd.change} VND</span>`;
+  }
   if (eurRate && data.eur_vnd) eurRate.textContent = data.eur_vnd.rate + ' VND';
+  if (eurChange && data.eur_vnd && typeof data.eur_vnd.change === 'number') {
+    const isDown = data.eur_vnd.status === 'down' || data.eur_vnd.change < 0;
+    const sign = data.eur_vnd.change > 0 ? '+' : '';
+    eurChange.innerHTML = `<span class="status-tag ${isDown ? 'down' : 'up'}"><i class="fa-solid ${isDown ? 'fa-arrow-down' : 'fa-arrow-up'}"></i> ${sign}${data.eur_vnd.change} VND</span>`;
+  }
+
+  // 3. Đồng bộ bảng Nhịp Đập Thị Trường ở Sidebar
+  const setSidebarRow = (valId, chgId, valText, chgText, status) => {
+    const vEl = document.getElementById(valId);
+    const cEl = document.getElementById(chgId);
+    if (vEl && valText) vEl.textContent = valText;
+    if (cEl && chgText) {
+      cEl.textContent = chgText;
+      setFinanceTrend(cEl, status);
+    }
+  };
+  if (data.vnindex) {
+    const sign = data.vnindex.change > 0 ? '+' : '';
+    setSidebarRow('sidebar-vnindex-val', 'sidebar-vnindex-change',
+      data.vnindex.value.toLocaleString('vi-VN'),
+      `${sign}${data.vnindex.change} (${data.vnindex.percent || ''})`,
+      data.vnindex.status);
+  }
+  if (data.gold_sjc) {
+    const sign = data.gold_sjc.change > 0 ? '+' : '';
+    setSidebarRow('sidebar-gold-val', 'sidebar-gold-change',
+      `${data.gold_sjc.sell} tr`,
+      `${sign}${data.gold_sjc.change} tr`,
+      data.gold_sjc.status);
+  }
+  if (data.usd_vnd) {
+    const sign = data.usd_vnd.change > 0 ? '+' : '';
+    setSidebarRow('sidebar-usd-val', 'sidebar-usd-change',
+      data.usd_vnd.rate,
+      `${sign}${data.usd_vnd.change} đ`,
+      data.usd_vnd.status);
+  }
+  if (data.eur_vnd) {
+    const sign = data.eur_vnd.change > 0 ? '+' : '';
+    setSidebarRow('sidebar-eur-val', 'sidebar-eur-change',
+      data.eur_vnd.rate,
+      `${sign}${data.eur_vnd.change} đ`,
+      data.eur_vnd.status);
+  }
 }
 
 

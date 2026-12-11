@@ -3,8 +3,7 @@
 Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ đa phương tiện, giao diện chuẩn báo chí cao cấp (Editorial Design), tích hợp đầy đủ hệ thống **xử lý RSS đa nguồn, bóc tách XML thời gian thực, tự động crawl bài viết toàn văn, tìm kiếm không dấu, nghe tin tức tự động bằng giọng nói AI** và quản lý trạng thái tập trung bằng **Redux**.
 
 ---
-[https://github.com/user-attachments/assets/439f64d6-9310-497c-b54d-a4a0070f5a5c"](https://github.com/user-attachments/assets/439f64d6-9310-497c-b54d-a4a0070f5a5c
-)
+
 
 ## 🌟 Các Tính Năng Đã Hiện Thực
 
@@ -129,42 +128,6 @@ Toàn bộ trạng thái dùng chung của trang nằm trong một store duy nh�
 
 > Yêu cầu Node.js 18+ để sử dụng `fetch` và `AbortController` trên server. Dự án không cần `npm install`, các thư viện (Redux, DOMPurify, Font Awesome) được tải qua CDN nên máy cần có Internet.
 
-### 📁 Cấu Trúc Thư Mục
-```
-Web_bao_tin_tuc/
-├── index.html      # Giao diện trang chủ & các modal
-├── server.js       # Server tĩnh + API (RSS, crawl bài, dịch, ảnh, tài chính)
-├── css/
-│   └── style.css   # Toàn bộ giao diện, chế độ sáng / tối, responsive
-└── js/
-    ├── store.js    # Redux store: actions, reducers, selectors, lưu localStorage
-    ├── data.js     # Dữ liệu mẫu (NEWS_DATA) dùng khi RSS lỗi
-    └── app.js      # Logic giao diện, chia theo từng phần đánh số
-```
-
-### 📡 Danh Sách API Endpoints Cung Cấp
-* **Lấy danh sách tin RSS:**
-  `GET http://localhost:3000/api/rss?source=vnexpress&category=home`
-  *(Hỗ trợ `source`: vnexpress, tuoitre, thanhnien, dantri | `category`: home, thoisu, kinhdoanh, congnghe, thethao, giaitri, doisong)*
-* **Crawl toàn văn bài viết:**
-  `GET http://localhost:3000/api/article?url=https://vnexpress.net/...`
-  *(Chỉ nhận bài từ vnexpress.net, tuoitre.vn, thanhnien.vn, dantri.com.vn)*
-* **Danh sách nguồn báo & chuyên mục:**
-  `GET http://localhost:3000/api/sources`
-* **Dịch đoạn văn bản:**
-  `GET http://localhost:3000/api/translate?text=...&from=vi&to=en`
-  *(Hỗ trợ `to`: vi, en, fr, zh-CN, ja, ko | dùng dịch vụ MyMemory, cache 1 giờ)*
-* **Proxy ảnh VnExpress:**
-  `GET http://localhost:3000/api/image?url=https://...vnecdn.net/...`
-* **Chỉ số tài chính, giá vàng & tỷ giá:**
-  `GET http://localhost:3000/api/finance`
-* **Đẩy số liệu tài chính từ hệ thống ngoài (Webhook):**
-  `POST http://localhost:3000/api/finance/webhook` kèm header `x-webhook-token`
-  *(Chạy server với token: `$env:FINANCE_WEBHOOK_TOKEN="chuoi-bi-mat"; node server.js`. Số liệu webhook được ưu tiên trong 15 phút)*
-
-Server hiện dùng cache trong bộ nhớ 5 phút cho mỗi nguồn/chuyên mục. Thêm `refresh=1` vào URL `/api/rss` để bỏ qua cache. Khi mở một bài RSS, giao diện gọi `/api/article` để lấy nội dung toàn văn và loại bỏ script, style, tracking cùng các thẻ HTML không an toàn trước khi hiển thị.
-
----
 
 ## 🤝 Quy Ước Làm Việc Nhóm
 
