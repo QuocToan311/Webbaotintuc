@@ -419,7 +419,6 @@ function initThemeToggle() {
     prevTheme = theme;
   });
 
-  //lần đầu vào trang => áp dụng theme đã lưu, chưa lưu thì theo máy
   applyTheme(getActiveTheme());
 
   if (themeToggleBtn) {
@@ -432,9 +431,7 @@ function initThemeToggle() {
   }
 
   function getActiveTheme() {
-    //người dùng đã bấm nút => dùng theme đã chọn, chưa bấm => theo cài đặt sáng/tối của máy
-    return store.getState().preferences.theme ||
-      (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    return store.getState().preferences.theme || 'light';
   }
 
   function applyTheme(theme) {
@@ -604,7 +601,6 @@ function switchDrawerTab(tab) {
   if (titleEl) titleEl.textContent = tab === 'history' ? 'Bài Viết Đọc Gần Đây' : 'Bài Viết Đã Lưu Đọc Sau';
 }
 
-//đổi giờ đọc sang chữ dễ đọc, vd 'Vừa xong', '5 phút trước', '28/11 14:30'
 function formatReadAt(timestamp) {
   const minutes = Math.floor((Date.now() - timestamp) / 60000);
   if (minutes < 1) return 'Vừa xong';

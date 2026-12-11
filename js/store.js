@@ -149,13 +149,13 @@ function saveList(key, list) {
   }
 }
 
-//đọc theme đã lưu, chưa bấm nút lần nào => null (theo cài đặt sáng/tối của máy)
+//chưa có theme đã lưu thì mặc định dùng giao diện sáng
 function loadTheme() {
   try {
     const value = localStorage.getItem('vnews-theme');
-    return value === 'dark' || value === 'light' ? value : null;
+    return value === 'dark' || value === 'light' ? value : 'light';
   } catch {
-    return null;
+    return 'light';
   }
 }
 
@@ -254,7 +254,7 @@ function weatherReducer(state = initialWeatherState, action) {
   }
 }
 
-//cài đặt người dùng: theme = null nghĩa là chưa chọn, đang theo máy
+//cài đặt giao diện: mặc định sáng, hoặc dùng theme người dùng đã chọn
 const initialPreferencesState = {
   theme: loadTheme(),
   fontSize: loadFontSize()
