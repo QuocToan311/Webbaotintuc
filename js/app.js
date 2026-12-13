@@ -121,12 +121,23 @@ async function loadRssFeed(forceRefresh, isBackground = false) {
     }
 
     const items = result.items.map(normalizeRssArticle);
+    if (result.source !== source) {
+      store.dispatch(actions.changeRssSource(result.source));
+      const sourceSelect = document.getElementById('rss-source-select');
+      if (sourceSelect) sourceSelect.value = result.source;
+    }
     //lưu tin vào store => subscribe ở initRssIntegration sẽ tự gọi renderRssNews
     store.dispatch(actions.receiveRss(items, isBackground));
 
     NEWS_DATA.breakingNews = items.slice(0, 8).map(item => item.title);
     //danh sách phát Báo Nói tự cập nhật theo rss.items (subscribe trong initAudioPlayer)
-    if (!isBackground) showToast(`Đã cập nhật ${items.length} tin từ ${result.source}`);
+    if (!isBackground) {
+      if (result.fallback) {
+        showToast(`Nguồn ${result.requestedSourceName} không khả dụng, đã tự chuyển sang ${result.sourceName}`);
+      } else {
+        showToast(`Đã cập nhật ${items.length} tin từ ${result.sourceName || result.source}`);
+      }
+    }
   } catch (error) {
     //request bị hủy vì đã có request mới => bỏ qua
     if (error.name === 'AbortError') return;

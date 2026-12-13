@@ -7,18 +7,19 @@ const crypto = require('crypto');
 const PORT = Number(process.env.PORT) || 3000;
 const CACHE_TTL = 5 * 60 * 1000;
 const REQUEST_TIMEOUT = 15000;
+const RSS_FALLBACK_ORDER = ['tuoitre', 'thanhnien', 'nhandan', 'vietnamnet'];
 
 const SOURCES = {
-  vnexpress: {
-    name: 'VnExpress',
+  nhandan: {
+    name: 'Nhân Dân',
     categories: {
-      home: 'https://vnexpress.net/rss/tin-moi-nhat.rss',
-      thoisu: 'https://vnexpress.net/rss/thoi-su.rss',
-      kinhdoanh: 'https://vnexpress.net/rss/kinh-doanh.rss',
-      congnghe: 'https://vnexpress.net/rss/khoa-hoc-cong-nghe.rss',
-      thethao: 'https://vnexpress.net/rss/the-thao.rss',
-      giaitri: 'https://vnexpress.net/rss/giai-tri.rss',
-      doisong: 'https://vnexpress.net/rss/gia-dinh.rss'
+      home: 'https://nhandan.vn/rss/home.rss',
+      thoisu: 'https://nhandan.vn/rss/xahoi-1211.rss',
+      kinhdoanh: 'https://nhandan.vn/rss/kinhte-1185.rss',
+      congnghe: 'https://nhandan.vn/rss/khoahoc-congnghe-1292.rss',
+      thethao: 'https://nhandan.vn/rss/thethao-1224.rss',
+      giaitri: 'https://nhandan.vn/rss/vanhoa-1251.rss',
+      doisong: 'https://nhandan.vn/rss/xahoi-1211.rss'
     }
   },
   tuoitre: {
@@ -45,22 +46,25 @@ const SOURCES = {
       doisong: 'https://thanhnien.vn/rss/doi-song.rss'
     }
   },
-  dantri: {
-    name: 'Dân Trí',
+  vietnamnet: {
+    name: 'VietNamNet',
     categories: {
-      home: 'https://dantri.com.vn/rss/home.rss',
-      thoisu: 'https://dantri.com.vn/rss/xa-hoi.rss',
-      kinhdoanh: 'https://dantri.com.vn/rss/kinh-doanh.rss',
-      congnghe: 'https://dantri.com.vn/rss/suc-manh-so.rss',
-      thethao: 'https://dantri.com.vn/rss/the-thao.rss',
-      giaitri: 'https://dantri.com.vn/rss/giai-tri.rss',
-      doisong: 'https://dantri.com.vn/rss/doi-song.rss'
+      home: 'https://vietnamnet.vn/tin-moi-nong.rss',
+      thoisu: 'https://vietnamnet.vn/rss/chinh-tri.rss',
+      kinhdoanh: 'https://vietnamnet.vn/kinh-doanh.rss',
+      congnghe: 'https://vietnamnet.vn/khoa-hoc.rss',
+      thethao: 'https://vietnamnet.vn/rss/the-thao.rss',
+      giaitri: 'https://vietnamnet.vn/van-hoa-giai-tri.rss',
+      doisong: 'https://vietnamnet.vn/doi-song.rss'
     }
   }
 };
 
 //hằng số kiểm tra tên miền
-const ALLOWED_ARTICLE_HOSTS = ['vnexpress.net', 'tuoitre.vn', 'thanhnien.vn', 'dantri.com.vn'];
+const ALLOWED_ARTICLE_HOSTS = [
+  'vnexpress.net', 'tuoitre.vn', 'thanhnien.vn', 'dantri.com.vn',
+  'nhandan.vn', 'vietnamnet.vn'
+];
 const MAX_HTML_BYTES = 3 * 1024 * 1024; //3mb
 const HTML_MAX_REDIRECTS = 3;
 
@@ -242,6 +246,29 @@ async function getRss(source, category, forceRefresh = false) {
   const result = { source, category, fetchedAt: new Date().toISOString(), items: data };
   cache.set(key, { data: result, expiresAt: Date.now() + CACHE_TTL });
   return result;
+}
+
+async function getRssWithFallback(source, category, forceRefresh = false) {
+  if (!SOURCES[source]) throw new Error(`Nguồn RSS không hợp lệ: ${source}`);
+
+  const candidates = [source, ...RSS_FALLBACK_ORDER.filter(candidate => candidate !== source)];
+  const errors = [];
+  for (const candidate of candidates) {
+    try {
+      const data = await getRss(candidate, category, forceRefresh);
+      return {
+        ...data,
+        requestedSource: source,
+        requestedSourceName: SOURCES[source].name,
+        sourceName: SOURCES[candidate].name,
+        fallback: candidate !== source
+      };
+    } catch (error) {
+      errors.push(`${SOURCES[candidate].name}: ${error.message}`);
+    }
+  }
+
+  throw new Error(`Không tải được RSS từ nguồn đã chọn hoặc nguồn dự phòng: ${errors.join('; ')}`);
 }
 
 function sanitizeArticleHtml(html, baseUrl) {
@@ -586,7 +613,11 @@ async function handleApi(req, res, url) {
   }
   if (url.pathname === '/api/rss') {
     try {
-      const data = await getRss(url.searchParams.get('source') || 'vnexpress', url.searchParams.get('category') || 'home', url.searchParams.get('refresh') === '1');
+      const data = await getRssWithFallback(
+        url.searchParams.get('source') || 'nhandan',
+        url.searchParams.get('category') || 'home',
+        url.searchParams.get('refresh') === '1'
+      );
       return sendJson(res, 200, { ok: true, ...data });
     } catch (error) {
       return sendJson(res, 502, { ok: false, error: error.message });
@@ -598,7 +629,7 @@ async function handleApi(req, res, url) {
     try {
       const parsed = new URL(articleUrl);
       if (!['http:', 'https:'].includes(parsed.protocol) || !isAllowedArticleHost(parsed.hostname)) {
-        return sendJson(res, 400, { ok: false, error: 'Chỉ hỗ trợ bài viết từ VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí' });
+        return sendJson(res, 400, { ok: false, error: 'Tên miền bài viết không được hỗ trợ' });
       }
       const html = await fetchText(parsed.href, { allowHost: isAllowedArticleHost });
       return sendJson(res, 200, { ok: true, article: extractArticle(html, parsed.href) });

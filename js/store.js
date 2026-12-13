@@ -59,7 +59,7 @@ const actions = {
   //nút A+ / A- trong cửa sổ đọc bài
   increaseFontSize: () => ({ type: ActionTypes.FONT_SIZE_INCREASED }),
   decreaseFontSize: () => ({ type: ActionTypes.FONT_SIZE_DECREASED }),
-  //chọn nguồn báo trong dropdown, payload = 'vnexpress' | 'tuoitre' | 'thanhnien' | 'dantri'
+  //chọn nguồn báo trong dropdown, payload = 'nhandan' | 'tuoitre' | 'thanhnien' | 'vietnamnet'
   changeRssSource: source => ({ type: ActionTypes.RSS_SOURCE_CHANGED, payload: source }),
   //bấm menu chuyên mục, payload = 'home' | 'thoisu' | ...
   changeRssCategory: category => ({ type: ActionTypes.RSS_CATEGORY_CHANGED, payload: category }),
@@ -175,15 +175,17 @@ function loadFontSize() {
 }
 
 //nguồn báo hợp lệ (trùng với value trong dropdown ở index.html)
-const RSS_SOURCES = ['vnexpress', 'tuoitre', 'thanhnien', 'dantri'];
+const RSS_SOURCES = ['nhandan', 'tuoitre', 'thanhnien', 'vietnamnet'];
 
-//đọc nguồn báo đã lưu, chưa có hoặc sai => VnExpress
+//đọc nguồn báo đã lưu, nguồn đã bị thay thế hoặc sai => Nhân Dân
 function loadRssSource() {
   try {
     const value = localStorage.getItem('vnews-rss-source');
-    return RSS_SOURCES.includes(value) ? value : 'vnexpress';
+    if (RSS_SOURCES.includes(value)) return value;
+    localStorage.setItem('vnews-rss-source', 'nhandan');
+    return 'nhandan';
   } catch {
-    return 'vnexpress';
+    return 'nhandan';
   }
 }
 
@@ -284,7 +286,7 @@ const initialRssState = {
   source: loadRssSource(),
   category: 'home',
   items: [],
-  itemsKey: '',  //tin đang hiện thuộc nguồn + chuyên mục nào, vd 'vnexpress:home'
+  itemsKey: '',  //tin đang hiện thuộc nguồn + chuyên mục nào, vd 'nhandan:home'
   visibleCount: RSS_INITIAL_COUNT,
   status: 'idle', //idle | loading | success | error
   error: null,

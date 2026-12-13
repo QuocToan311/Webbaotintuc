@@ -9,10 +9,11 @@ Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ �
 
 ### 1. Phân Hệ Xử Lý RSS Đa Nguồn & Bóc Tách XML Thời Gian Thực
 * **Hỗ trợ 4 nguồn báo chí hàng đầu Việt Nam:**
-  * **VnExpress** (Tin mới nhất, Thời sự, Kinh doanh, Khoa học công nghệ, Thể thao, Giải trí, Đời sống).
+  * **Nhân Dân** (Trang chủ, Xã hội, Kinh tế, Khoa học - Công nghệ, Thể thao, Văn hóa).
   * **Tuổi Trẻ** (Tin mới nhất, Thời sự, Kinh doanh, Nhịp sống số, Thể thao, Giải trí, Văn hóa).
   * **Thanh Niên** (Trang chủ, Thời sự, Kinh tế, Công nghệ, Thể thao, Giải trí, Đời sống).
-  * **Dân Trí** (Trang chủ, Xã hội, Kinh doanh, Sức mạnh số, Thể thao, Giải trí, Đời sống).
+  * **VietNamNet** (Tin mới nóng, Chính trị, Kinh doanh, Khoa học, Thể thao, Văn hóa - Giải trí, Đời sống).
+* **Lưu ý bản quyền nguồn tin:** Ghi rõ nguồn theo yêu cầu của từng báo; RSS Nhân Dân miễn phí cho cá nhân/tổ chức phi lợi nhuận.
 * **Bộ Phân Tích XML (Balanced Tag & CDATA Parser):**
   * Tự động bóc tách Title, Link, Description, Sapo, Enclosure image, PubDate.
   * Ảnh không có trong RSS được thay bằng ảnh minh họa theo chuyên mục từ Unsplash CDN.
@@ -77,7 +78,7 @@ Trang web báo tin tức điện tử hiện đại, tối ưu SEO, hỗ trợ �
 * Bảng chi tiết báo rõ **"Dữ liệu trực tuyến"** hay **"Dữ liệu mẫu"** (khi không lấy được nguồn nào); đang cập nhật thì hiện "Đang cập nhật...", lỗi thì giữ số liệu cũ, báo giờ của số liệu đang hiện và có nút **Thử lại**.
 
 ### 8. Bảo Mật & Hiệu Năng
-* **Chặn tải trang lạ (SSRF):** `/api/article` chỉ crawl bài từ 4 tên miền VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí; kiểm tra lại tên miền sau mỗi lần chuyển hướng, giới hạn tối đa 3 lần chuyển hướng và 3MB mỗi trang.
+* **Chặn tải trang lạ (SSRF):** `/api/article` chỉ crawl bài từ các tên miền nguồn RSS hiện tại và các nguồn cũ đã lưu (VnExpress, Tuổi Trẻ, Thanh Niên, Dân Trí, Nhân Dân, VietNamNet); kiểm tra lại tên miền sau mỗi lần chuyển hướng, giới hạn tối đa 3 lần chuyển hướng và 3MB mỗi trang.
 * **Giới hạn số lần gọi (Rate Limit):** Tối đa 40 request / phút / IP cho các API crawl bài viết và dịch bài.
 * **Chống chèn mã độc (XSS):** Mọi dữ liệu lấy từ RSS đều được escape trước khi đưa vào giao diện; nội dung bài viết được lọc thêm lần nữa bằng **DOMPurify** ở trình duyệt.
 * **Bảo vệ Webhook tài chính:** `/api/finance/webhook` chỉ bật khi đặt biến môi trường `FINANCE_WEBHOOK_TOKEN`; mỗi lần gửi phải kèm header `x-webhook-token` đúng token, tối đa 16KB, server chỉ nhận đúng các trường `vnindex`, `vn30`, `gold_sjc`, `gold_ring`, `usd_vnd`, `eur_vnd`.
