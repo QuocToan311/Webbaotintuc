@@ -470,7 +470,7 @@ async function fetchLiveFinanceData() {
         // 1 lượng vàng = 1.205653 ounce troy
         // Giá vàng lượng quy đổi ra triệu đồng:
         const worldLuongTriệu = (goldOzUSD * 1.205653 * usdVndRate) / 1000000;
-        
+
         // Giá vàng trong nước SJC bán ra và mua vào
         const sjcSellVal = (worldLuongTriệu * 1.145).toFixed(2);
         const sjcBuyVal = (worldLuongTriệu * 1.145 - 2.0).toFixed(2);
@@ -510,7 +510,7 @@ async function handleApi(req, res, url) {
     }
   }
 
-  
+
 
   // Webhook nhận dữ liệu giá thật từ hệ thống ngoài (POST)
   if (url.pathname === '/api/finance/webhook' && req.method === 'POST') {
@@ -579,7 +579,7 @@ async function handleApi(req, res, url) {
     }
   }
 
-    if (url.pathname === '/api/sources') {
+  if (url.pathname === '/api/sources') {
     return sendJson(res, 200, Object.entries(SOURCES).map(([id, value]) => ({
       id, name: value.name, categories: Object.keys(value.categories)
     })));
@@ -703,8 +703,8 @@ function serveStatic(req, res, url) {
     const isAsset = ['.jpg', '.jpeg', '.png', '.webp', '.svg', '.ico'].includes(ext);
     // JS và CSS dùng no-cache để trình duyệt luôn lấy mã mới nhất ngay khi sửa đổi
     const cacheControl = isAsset ? 'public, max-age=86400' : 'no-cache, no-store, must-revalidate';
-    
-    res.writeHead(200, { 
+
+    res.writeHead(200, {
       'Content-Type': contentType,
       'Cache-Control': cacheControl
     });

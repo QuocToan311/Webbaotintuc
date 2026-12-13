@@ -69,7 +69,8 @@ function initRssIntegration() {
     showToast(`Đã tải thêm bài viết (Đang hiển thị ${Math.min(visibleCount, items.length)}/${items.length} bài)`);
   });
 
-  loadRssFeed(false);
+  //mỗi lần mở trang bỏ qua cache server để lấy tin mới nhất
+  loadRssFeed(true);
   //tự làm mới mỗi 5 phút: chạy ngầm, giữ số tin đã 'Xem thêm', không hiện toast
   setInterval(() => loadRssFeed(false, true), 5 * 60 * 1000);
 }
@@ -77,7 +78,8 @@ function initRssIntegration() {
 async function loadRssFeed(forceRefresh, isBackground = false) {
   //đang có request cũ => hủy để không bị tin cũ đè lên tin mới
   if (rssRequestController) rssRequestController.abort();
-  rssRequestController = new AbortController();
+  const requestController = new AbortController();
+  rssRequestController = requestController;
 
   //báo cho store biết đang bắt đầu tải
   store.dispatch(actions.requestRss());
@@ -95,9 +97,28 @@ async function loadRssFeed(forceRefresh, isBackground = false) {
       category,
       ...(forceRefresh ? { refresh: '1' } : {})
     });
-    const response = await fetch(`/api/rss?${query}`, { signal: rssRequestController.signal });
-    const result = await response.json();
-    if (!response.ok || !result.ok) throw new Error(result.error || 'Không thể tải RSS');
+    let result;
+    const maxAttempts = 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (requestController.signal.aborted) return;
+      try {
+        const response = await fetch(`/api/rss?${query}`, {
+          signal: requestController.signal,
+          cache: forceRefresh ? 'no-store' : 'default'
+        });
+        result = await response.json();
+        if (!response.ok || !result.ok) {
+          const error = new Error(result.error || 'Không thể tải RSS');
+          error.retryable = response.status >= 500;
+          throw error;
+        }
+        break;
+      } catch (error) {
+        if (error.name === 'AbortError') throw error;
+        if (error.retryable === false || attempt === maxAttempts - 1) throw error;
+        await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+      }
+    }
 
     const items = result.items.map(normalizeRssArticle);
     //lưu tin vào store => subscribe ở initRssIntegration sẽ tự gọi renderRssNews
@@ -163,12 +184,33 @@ function renderRssNews() {
   const heroImg = document.querySelector('.main-hero-media img');
   const heroTitle = document.querySelector('.main-hero-title');
   const heroSapo = document.querySelector('.main-hero-sapo');
-  if (heroImg && hero.image) heroImg.src = imageUrl(hero.image);
+  const heroAuthorAvatar = document.querySelector('.hero-actions-row .author-avatar');
+  const heroAuthorName = document.querySelector('.hero-actions-row .author-name');
+  const heroMeta = document.querySelector('.hero-actions-row .hero-meta');
+  const heroBookmarkBtn = document.querySelector('.hero-actions-row .btn-action-icon');
+  const heroReadBtn = document.querySelector('.hero-actions-row .btn-read-now');
+  if (heroImg) {
+    if (hero.image) heroImg.src = imageUrl(hero.image);
+    heroImg.alt = hero.title || '';
+  }
   if (heroTitle) {
     heroTitle.textContent = hero.title;
     heroTitle.onclick = () => openReaderModal(hero);
   }
   if (heroSapo) heroSapo.textContent = hero.sapo || '';
+  if (heroAuthorAvatar) {
+    if (hero.author?.avatar) {
+      heroAuthorAvatar.src = hero.author.avatar;
+      heroAuthorAvatar.alt = hero.author.name || '';
+      heroAuthorAvatar.hidden = false;
+    } else {
+      heroAuthorAvatar.hidden = true;
+    }
+  }
+  if (heroAuthorName) heroAuthorName.textContent = hero.author?.name || hero.source || 'Nguồn RSS';
+  if (heroMeta) heroMeta.textContent = [hero.publishedAt, hero.readTime].filter(Boolean).join(' • ');
+  if (heroBookmarkBtn) heroBookmarkBtn.onclick = () => toggleBookmark(hero);
+  if (heroReadBtn) heroReadBtn.onclick = () => openReaderModal(hero);
   const heroMedia = document.querySelector('.main-hero-media');
   if (heroMedia) heroMedia.onclick = () => openReaderModal(hero);
   const subContainer = document.querySelector('.sub-hero-col');
